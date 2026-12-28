@@ -10,6 +10,10 @@ A página **Memória** fica no rodapé do menu lateral da interface web e do apl
 4. **Aprovar ficha e ativar** habilita a memória para novas tarefas comuns na pasta principal. Se uma seção já existe, a aprovação substitui aquela seção. As demais continuam disponíveis. **Descartar** remove a proposta pendente.
 5. Use **Desativar** para interromper a inclusão em novos pedidos ou **Esquecer** para remover a ficha e a proposta. O histórico das conversas anteriores permanece no Mind Code e no provedor conforme as respectivas configurações.
 
+## Quando as fontes divergem
+
+O diagnóstico prioriza o código atual para descrever o que o sistema faz. O analista compara o fluxo em uso com os testes, a memória e os guias do projeto. Se houver conflito, registra o comportamento observado e a regra prevista com as respectivas fontes. Quando a decisão depende de uma intenção que continua incerta, o analista pede confirmação no chat antes de concluir a ficha. Use **Novo diagnóstico completo** para iniciar uma conversa com a versão atual do pedido.
+
 ## Caminho dos dados
 
 O servidor cria uma chave com o identificador, a data de criação e a raiz do projeto. O estado é gravado em JSON em `mind-brain` dentro do diretório de estado do servidor, fora do repositório analisado. O navegador mantém a referência da conversa por checkout. Uma sessão MCP elegível do próprio projeto pode registrar uma sugestão privada por `t3_mind_propose`. Sem essa chamada, a página tenta recuperar o bloco da resposta final do diagnóstico quando observa a conclusão da conversa. Uma sugestão pendente não pode ser substituída sem revisão.
