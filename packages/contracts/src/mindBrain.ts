@@ -25,16 +25,29 @@ export const subjects = [
   "Testes",
   "Documentação",
   "Geral",
+  "Fluxograma",
 ] as const;
+export const maxMindNote = 16_000;
+export const maxMindDiagram = 3_500;
+const diagramSource = Schema.String.check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(maxMindDiagram),
+);
+export const MindDiagrams = Schema.Struct({
+  modules: Schema.optionalKey(diagramSource),
+  request: Schema.optionalKey(diagramSource),
+});
+export type MindDiagrams = typeof MindDiagrams.Type;
 export const MindEntry = Schema.Struct({
   topic: Schema.Literals(subjects),
+  diagrams: Schema.optionalKey(MindDiagrams),
   text: Schema.String.check(Schema.isMaxLength(1200)),
   sources: Schema.Array(Schema.String.check(Schema.isMaxLength(240))).check(Schema.isMaxLength(6)),
 });
 export type MindEntry = typeof MindEntry.Type;
 export const MindProfile = Schema.Struct({
   enabled: Schema.Boolean,
-  entries: Schema.optionalKey(Schema.Array(MindEntry).check(Schema.isMaxLength(8))),
+  entries: Schema.optionalKey(Schema.Array(MindEntry).check(Schema.isMaxLength(subjects.length))),
   note: Schema.String.check(Schema.isMaxLength(1200)),
   fingerprint: Schema.String.check(Schema.isMaxLength(64)),
 });
@@ -66,8 +79,8 @@ export const MindWrite = Schema.Struct({
 });
 export type MindWrite = typeof MindWrite.Type;
 export const MindSuggestion = Schema.Struct({
-  entries: Schema.optionalKey(Schema.Array(MindEntry).check(Schema.isMaxLength(8))),
-  note: Schema.String.check(Schema.isMaxLength(9600)),
+  entries: Schema.optionalKey(Schema.Array(MindEntry).check(Schema.isMaxLength(subjects.length))),
+  note: Schema.String.check(Schema.isMaxLength(maxMindNote)),
   fingerprint: Schema.String.check(Schema.isMaxLength(64)),
 });
 export const MindSnapshot = Schema.Struct({

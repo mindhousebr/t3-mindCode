@@ -30,6 +30,7 @@ import {
   ProjectUpdatePayload,
 } from "@t3tools/contracts/project";
 import { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { maxMindNote } from "@t3tools/contracts/mindBrain";
 import { RuntimeMode, ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import {
   SourceControlCloneRepositoryInput,
@@ -126,7 +127,7 @@ const MindProposeTool = Tool.make("t3_mind_propose", {
   success: Schema.Struct({ pending: Schema.Boolean }),
   description:
     "Offer a private Mind Brain summary for human review for this thread's own project. Only when the user requests a memory diagnosis. Include verified relative paths and no secrets or personal data. Cannot activate or share.",
-  parameters: Schema.Struct({ note: Schema.String.check(Schema.isMaxLength(9600)) }),
+  parameters: Schema.Struct({ note: Schema.String.check(Schema.isMaxLength(maxMindNote)) }),
 })
   .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);

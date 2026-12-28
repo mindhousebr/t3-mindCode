@@ -14,6 +14,14 @@ A página **Memória** fica no rodapé do menu lateral da interface web e do apl
 
 O diagnóstico prioriza o código atual para descrever o que o sistema faz. O analista compara o fluxo em uso com os testes, a memória e os guias do projeto. Se houver conflito, registra o comportamento observado e a regra prevista com as respectivas fontes. Quando a decisão depende de uma intenção que continua incerta, o analista pede confirmação no chat antes de concluir a ficha. Use **Novo diagnóstico completo** para iniciar uma conversa com a versão atual do pedido.
 
+## Fluxograma
+
+O diagnóstico completo pede uma seção visual depois de Arquitetura. Para uma ficha aprovada, **Gerar fluxogramas** inicia uma análise focada com o modelo do projeto. Revise a proposta antes de aprovar. **Atualizar fluxogramas** refaz essa seção. Se as fontes monitoradas mudaram, revise a ficha completa primeiro.
+
+**Módulos** mostra as dependências da aplicação. **Fluxo da requisição** acompanha uma chamada de API ou, em projetos sem API, uma operação central. Clique no desenho para ampliar ou use **Código Mermaid** para inspecionar a fonte. O agente deve explicar quando não houver evidência para um desenho.
+
+A ficha armazena os diagramas no projeto. O resumo e as referências textuais acompanham o contexto normal, sem incluir os blocos Mermaid. As fichas antigas continuam legíveis. A opção de remover a seção elimina os dois desenhos sem apagar os outros assuntos.
+
 ## Caminho dos dados
 
 O servidor cria uma chave com o identificador, a data de criação e a raiz do projeto. O estado é gravado em JSON em `mind-brain` dentro do diretório de estado do servidor, fora do repositório analisado. O navegador mantém a referência da conversa por checkout. Uma sessão MCP elegível do próprio projeto pode registrar uma sugestão privada por `t3_mind_propose`. Sem essa chamada, a página tenta recuperar o bloco da resposta final do diagnóstico quando observa a conclusão da conversa. Uma sugestão pendente não pode ser substituída sem revisão.

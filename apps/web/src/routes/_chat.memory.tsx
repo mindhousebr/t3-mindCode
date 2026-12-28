@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { T } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -9,6 +10,7 @@ import { threadEnvironment } from "../state/threads";
 import { useQuietThreadShell } from "../state/entities";
 
 import WorkflowThreadPane from "../components/workflows/WorkflowThreadPane";
+import { MindFlowcharts } from "../components/MindFlowcharts";
 import { newThreadId } from "../lib/utils";
 
 import { FolderIcon, GitBranchIcon, ChevronRightIcon, MessagesSquareIcon } from "lucide-react";
@@ -30,6 +32,7 @@ import {
   type Practice,
   type MindSnapshot,
   type MindWrite,
+  type MindEntry,
 } from "@t3tools/contracts/mindBrain";
 import { selectFacts } from "@t3tools/shared/mindBrain";
 import { isElectron } from "../env";
@@ -206,16 +209,41 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
   const data = query.data;
   const stale = data && data.profile.fingerprint !== data.fingerprint;
   const active = data?.profile.enabled && !stale;
-  const diagnoseInChat = async () => {
+  const analystBusy =
+    opening ||
+    busy ||
+    !data ||
+    !!data.suggestion ||
+    !access.canReadFiles ||
+    !!(
+      showChat &&
+      shell.latestRun &&
+      ["starting", "preparing", "queued", "waiting", "running"].includes(shell.latestRun.status)
+    );
+  const diagnoseInChat = async (flowOnly = false) => {
+    if (analystBusy) return;
     const prompt = [
       "Mind Brain — diagnóstico do projeto atual, somente leitura.",
-      "Analise a arquitetura, os padrões de interface, regras de negócio, segurança, documentação, reaproveitamento e testes somente nesta pasta. Não altere código, não execute scripts, não leia credenciais, dados pessoais, exportações ou outros projetos.",
+      flowOnly
+        ? "Foco solicitado: Fluxograma"
+        : "Analise a arquitetura, os padrões de interface, regras de negócio, segurança, documentação, reaproveitamento e testes.",
+      "Trabalhe somente nesta pasta. Não altere código, não execute scripts, não leia credenciais, dados pessoais, exportações ou outros projetos.",
       "Em cada diagnóstico ou revisão, priorize o código atual da pasta de trabalho para descrever o comportamento implementado. Releia o fluxo em uso, desde a entrada até o resultado. Verifique condições, exceções e alternativas. Distinga o que é apenas permitido ou legado do que realmente acontece no fluxo padrão.",
       "Compare a implementação com os testes, comentários, memória anterior, AGENTS.md, CLAUDE.md, README e especificações disponíveis. Para cada divergência, cite os dois lados e separe o comportamento implementado da regra documentada. A diferença por si só não confirma uma mudança de regra nem um erro.",
       "Cite caminhos relativos e linhas junto a cada achado. Separe fatos de hipóteses, identifique o que não pôde verificar e diferencie testes lidos de testes executados. Não inclua segredos nem dados pessoais.",
       "Se a intenção da regra continuar incerta e afetar a decisão, apresente a divergência, faça uma pergunta objetiva ao usuário e aguarde a resposta antes de fechar a ficha. Nunca atribua uma confirmação ao usuário sem resposta explícita.",
-      "Entregue no final um bloco [FICHA_MIND] até [/FICHA_MIND]. Dentro dele, use títulos Markdown ## Arquitetura, ## Interface, ## Negócio, ## Segurança, ## Reaproveitamento, ## Testes e ## Documentação. Cada seção deve ter no máximo 1000 caracteres, com exemplos e caminhos relativos. Essas regras também valem nas próximas análises desta conversa. Em uma revisão focada, use só os títulos afetados.",
-      "Se disponível, use t3_mind_propose com o conteúdo do bloco, sem os marcadores. A ficha é privada e fica pendente de aprovação. Não altere configurações nem compartilhe informações.",
+      "Entregue no final um bloco [FICHA_MIND] até [/FICHA_MIND]. Cada seção terá até 1000 caracteres de texto, além dos diagramas. Estas regras também valem nas próximas análises desta conversa. Em revisões focadas, use só os títulos afetados.",
+      flowOnly
+        ? "Entregue exclusivamente ## Fluxograma. Preserve os demais assuntos. Responda só pelo chat, sem chamar t3_mind_propose."
+        : "Use títulos Markdown ## Arquitetura, ## Fluxograma, ## Interface, ## Negócio, ## Segurança, ## Reaproveitamento, ## Testes e ## Documentação.",
+      "Em ## Fluxograma, gere dois blocos de código separados, cada um aberto com ```mermaid e fechado com ``` em linha própria. Até 3000 caracteres por diagrama. Use rótulos curtos em português, identificadores simples, sem links, HTML, estilos, configurações, dados pessoais ou segredos. Cite no texto fora dos blocos os arquivos e linhas de cada fluxo.",
+      "Primeiro, flowchart TD com as fronteiras da aplicação, módulos principais e suas dependências reais. Use setas rotuladas e mostre armazenamento, filas e integrações quando existirem. Depois, sequenceDiagram acompanhando uma requisição real da API, método e rota, da origem à resposta, incluindo autorização, validação, serviço, persistência e uma alternativa de erro quando comprovados. Identifique efeitos assíncronos. Se não houver API, trace uma operação central. Omita o diagrama sem evidência suficiente e explique a lacuna.",
+      ...(flowOnly
+        ? []
+        : [
+            "Se disponível, use t3_mind_propose com o conteúdo completo do bloco, incluindo os dois blocos Mermaid, sem os marcadores da ficha.",
+          ]),
+      "A ficha é privada e fica pendente de aprovação. Não altere configurações nem compartilhe informações.",
       ...(data?.facts.length
         ? ["Pontos de partida: " + data.facts.map((f) => f.source).join(", ")]
         : []),
@@ -351,16 +379,7 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
               <Button
                 variant="outline"
                 size="xs"
-                disabled={
-                  opening ||
-                  busy ||
-                  !!data?.suggestion ||
-                  !access.canReadFiles ||
-                  (!!shell.latestRun &&
-                    ["starting", "preparing", "queued", "waiting", "running"].includes(
-                      shell.latestRun.status,
-                    ))
-                }
+                disabled={analystBusy}
                 onClick={() => void diagnoseInChat()}
               >
                 Novo diagnóstico completo
@@ -456,6 +475,7 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
           <Editor
             key={data.revision}
             data={data}
+            generateFlow={analystBusy || stale ? undefined : () => void diagnoseInChat(true)}
             disabled={!canEdit || !canWrite || busy}
             save={save}
           />
@@ -481,12 +501,21 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
     </div>
   );
 }
+function orderedSections(entries: readonly MindEntry[]) {
+  const flow = entries.find((entry) => entry.topic === "Fluxograma");
+  if (!flow) return entries;
+  const rest = entries.filter((entry) => entry !== flow);
+  rest.splice(rest.findIndex((entry) => entry.topic === "Arquitetura") + 1, 0, flow);
+  return rest;
+}
 function Editor({
   data,
+  generateFlow,
   disabled,
   save,
 }: {
   data: MindSnapshot;
+  generateFlow: (() => void) | undefined;
   disabled: boolean;
   save: (change: MindWrite["change"]) => Promise<void>;
 }) {
@@ -539,9 +568,10 @@ function Editor({
               <p>As fontes mudaram desde a análise. Verifique as referências novamente.</p>
             )}
             {data.suggestion.entries?.length ? (
-              data.suggestion.entries.map((entry) => (
+              orderedSections(data.suggestion.entries).map((entry) => (
                 <div key={entry.topic} className="my-3">
                   <b>{entry.topic}</b>
+                  {entry.diagrams && <MindFlowcharts diagrams={entry.diagrams} />}
                   <p className="whitespace-pre-wrap">{entry.text}</p>
                   {entry.sources.length > 0 ? (
                     <>
@@ -586,9 +616,10 @@ function Editor({
             </div>
           </div>
         )}
-        {data.profile.entries?.map((entry) => (
+        {orderedSections(data.profile.entries ?? []).map((entry) => (
           <details key={entry.topic} className="mind-sources">
             <summary>{entry.topic} · aprovado</summary>
+            {entry.diagrams && <MindFlowcharts diagrams={entry.diagrams} />}
             <p className="whitespace-pre-wrap">{entry.text}</p>
             {entry.sources.map((file) => (
               <code key={file}>{file}</code>
@@ -603,6 +634,29 @@ function Editor({
             </Button>
           </details>
         ))}
+        {!!data.profile.entries?.length && !data.suggestion && (
+          <div className="my-4 flex flex-wrap items-center gap-3">
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={disabled || dirty || !generateFlow}
+              onClick={generateFlow}
+            >
+              <GitBranchIcon />
+              {data.profile.entries.some((e) => e.diagrams) ? (
+                <T>Update flowcharts</T>
+              ) : (
+                <T>Generate flowcharts</T>
+              )}
+            </Button>
+            <p className="min-w-44 flex-1">
+              <T>
+                Analyze only the modules and one request flow. This uses the project model and may
+                count toward your quota.
+              </T>
+            </p>
+          </div>
+        )}
         <label>
           <b>Anotação privada opcional</b>
           <textarea

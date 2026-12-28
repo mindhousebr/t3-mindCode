@@ -56,6 +56,104 @@ it("only collects final replies for a dedicated analysis in the correct project"
     ),
   ).toBeNull();
 });
+const diagramNote = [
+  "## Fluxograma",
+  "Origem package.json:1",
+  "```mermaid",
+  "flowchart TD",
+  "  Client --> API",
+  "  API --> Store",
+  "```",
+  "```mermaid",
+  "sequenceDiagram",
+  "  Client->>API: GET /items",
+  "  API-->>Client: 200",
+  "```",
+].join("\n");
+
+it("reviews both visualizations separately from the model context and retains older memory", async () => {
+  const a = scope();
+  const change = async (type: "approve" | "discard" | "remove") =>
+    changeMemory(dir, a, {
+      projectId: a.projectId,
+      revision: (await snapshot(dir, a)).revision,
+      change: type === "remove" ? { type, topic: "Fluxograma" } : { type },
+    });
+  await propose(dir, a, "## Arquitetura\nCamadas\n## Interface\nTema local");
+  const original = await change("approve");
+  await propose(dir, a, diagramNote);
+  const pending = await snapshot(dir, a);
+  expect(pending.profile).toEqual(original.profile);
+  expect(pending.suggestion?.entries).toHaveLength(1);
+  const entry = pending.suggestion?.entries?.[0];
+  expect(entry?.topic).toBe("Fluxograma");
+  expect(entry?.text).toBe("Origem package.json:1");
+  expect(entry?.sources).toEqual(["package.json:1"]);
+  expect(entry?.diagrams?.modules).toContain("Client --> API");
+  expect(entry?.diagrams?.request).toContain("GET /items");
+  expect((await snapshot(dir, scope("b"))).suggestion).toBeNull();
+  expect((await change("approve")).profile.entries).toEqual([...original.profile.entries!, entry]);
+  const text = await context("a");
+  expect(text).toContain("Origem package.json:1");
+  expect(text).not.toMatch(/sequenceDiagram|Client --> API|GET \/items/);
+  await propose(
+    dir,
+    a,
+    diagramNote.replace("Store", "OtherStore").replace("Origem", "### Módulos\nOrigem"),
+  );
+  expect((await snapshot(dir, a)).suggestion?.entries?.map((e) => e.topic)).toEqual(["Fluxograma"]);
+  expect((await change("discard")).profile.entries?.at(-1)).toEqual(entry);
+  expect((await change("remove")).profile).toEqual(original.profile);
+});
+
+it("keeps long complete and focused replies intact and rejects incomplete diagrams", async () => {
+  const runId = RunId.make("visual");
+  const a = scope();
+  const longNote =
+    [
+      "Arquitetura",
+      "Interface",
+      "Negócio",
+      "Segurança",
+      "Reaproveitamento",
+      "Testes",
+      "Documentação",
+    ]
+      .map((topic) => "## " + topic + "\n" + "x".repeat(980))
+      .join("\n") +
+    "\n" +
+    diagramNote.replace("  Client --> API", "  Client --> API\n" + "  %% line\n".repeat(280));
+  const capture = (focused: boolean, reply: string) =>
+    completedDiagnosis(
+      {
+        thread: { projectId: a.projectId, lineage: {} },
+        runs: [{ id: runId, status: "completed" }],
+        messages: [
+          {
+            role: "user",
+            text:
+              "Mind Brain — diagnóstico do projeto atual\n" +
+              (focused ? "Foco solicitado: Fluxograma" : ""),
+          },
+          { role: "assistant", runId, text: reply },
+        ],
+        turnItems: [],
+      } as unknown as OrchestrationV2ThreadProjection,
+      a.projectId,
+      runId,
+    );
+  const response = "[FICHA_MIND]\n" + longNote + "\n[/FICHA_MIND]";
+  expect(capture(false, response)).toBe(longNote);
+  expect(capture(true, response)).toBe(longNote.slice(longNote.indexOf("## Fluxograma")));
+  expect(capture(false, response.slice(0, -15))).toBeNull();
+  await expect(propose(dir, a, diagramNote.slice(0, -3))).rejects.toThrow();
+  expect((await snapshot(dir, a)).suggestion).toBeNull();
+  await propose(dir, a, longNote);
+  const entries = (await snapshot(dir, a)).suggestion?.entries;
+  expect(entries).toHaveLength(8);
+  expect(entries?.at(-1)?.diagrams?.modules?.length).toBeGreaterThan(2700);
+});
+
 let dir: string;
 const scope = (id = "a") => ({
   projectId: ProjectId.make(id),

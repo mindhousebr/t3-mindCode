@@ -1,4 +1,10 @@
-import { subjects, type MindEntry } from "@t3tools/contracts/mindBrain";
+import {
+  maxMindDiagram,
+  maxMindNote,
+  subjects,
+  type MindDiagrams,
+  type MindEntry,
+} from "@t3tools/contracts/mindBrain";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
 import path from "node:path";
@@ -11,6 +17,7 @@ const normalize = (s: string) =>
     .toLowerCase();
 function category(name: string) {
   const value = normalize(name);
+  if (/fluxograma|diagrama|mermaid/.test(value)) return "Fluxograma";
   if (/interface|front.?end|\bui\b|\bux\b|visual|design/.test(value)) return subjects[1];
   if (/arquitetura|estrutura|modulos/.test(value)) return subjects[0];
   if (/negocio|dominio/.test(value)) return subjects[2];
@@ -46,8 +53,18 @@ export function completedDiagnosis(
     (m) => m.type === "assistant_message" && m.runId === runId && !m.streaming && !m.delivery,
   );
   const text = (last?.text || (item?.type === "assistant_message" ? item.text : "")).trim();
-  const section = text.match(/\[FICHA_MIND\]([\s\S]{1,9600}?)\[\/FICHA_MIND\]/i)?.[1]?.trim();
-  if (section) return section;
+  const section = text.match(/\[FICHA_MIND\]([\s\S]*?)\[\/FICHA_MIND\]/i)?.[1]?.trim();
+  if (section && section.length <= maxMindNote) {
+    if (!first.text.includes("Foco solicitado: Fluxograma")) return section;
+    // Focused analysis may only replace the visual section, even if the model adds headings.
+    const flow = section
+      .split(/(?=^##[ \t]+)/m)
+      .find((part) => /^##[ \t]+Fluxograma\s*$/im.test(part));
+    return flow && /^(?:`{3}|~{3})\s*mermaid\s*$/im.test(flow) ? flow.trim() : null;
+  }
+  if (first.text.includes("Foco solicitado: Fluxograma")) return null;
+  // An incomplete or oversized response must never be truncated into a legacy proposal.
+  if (/\[\/?FICHA_MIND\]|^`{3}mermaid/im.test(text)) return null;
   // Older drafts lacked the markers. Only consider concrete, evidenced findings, never a question.
   if (
     !text ||
@@ -58,7 +75,7 @@ export function completedDiagnosis(
     return null;
   const focus = first.text.match(/Foco solicitado:\s*([^\n]+)/)?.[1] ?? "";
   const topic = category(focus);
-  return ((topic !== "Geral" ? "## " + topic + "\n" : "") + text).slice(0, 9600);
+  return ((topic !== "Geral" ? "## " + topic + "\n" : "") + text).slice(0, maxMindNote);
 }
 async function safeSource(root: string, ref: string) {
   const file = ref.replace(/:\d+(?:-\d+)?$/, "");
@@ -84,11 +101,36 @@ async function safeSource(root: string, ref: string) {
 export async function splitDiagnosis(rootPath: string, note: string): Promise<MindEntry[]> {
   const root = await realpath(rootPath);
   const entries = new Map<MindEntry["topic"], string>();
+  const diagrams: { modules?: string; request?: string } = {};
+  const lines = note.replaceAll("\r", "").split("\n");
   let topic: MindEntry["topic"] = "Geral";
-  for (const line of note.replaceAll("\r", "").split("\n")) {
-    const header = line.match(
-      /^\s*(?:#{1,5}\s*|\*\*)(?:\d+[.)]\s*)?([^:*#]{2,64})(?:\*\*)?\s*(?::|$)\s*(.*)/,
-    );
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index]!;
+    const fence = line.trim().match(/^(`{3,}|~{3,})\s*mermaid\s*$/i);
+    if (fence) {
+      const start = ++index;
+      while (index < lines.length && lines[index]!.trim() !== fence[1]) index++;
+      const source = lines.slice(start, index).join("\n").trim();
+      const kind: keyof MindDiagrams | undefined =
+        /^(?:flowchart|graph)\s+(?:TB|TD|BT|LR|RL)\b/i.test(source)
+          ? "modules"
+          : /^sequenceDiagram\b/i.test(source)
+            ? "request"
+            : undefined;
+      if (index === lines.length || source.length > maxMindDiagram || !kind || diagrams[kind]) {
+        throw new Error("Diagrama Mermaid incompleto, duplicado, desconhecido ou muito longo.");
+      }
+      diagrams[kind] = source;
+      if (!entries.has("Fluxograma")) entries.set("Fluxograma", "");
+      continue;
+    }
+    // Diagram captions such as "### Módulos" must not start a new architecture entry.
+    const header =
+      topic === "Fluxograma" && !/^##[ \t]+/.test(line)
+        ? null
+        : line.match(
+            /^\s*(?:#{1,5}\s*|\*\*)(?:\d+[.)]\s*)?([^:*#]{2,64})(?:\*\*)?\s*(?::|$)\s*(.*)/,
+          );
     if (header && category(header[1]!) !== "Geral") {
       topic = category(header[1]!);
       if (!header[2]) continue;
@@ -107,7 +149,12 @@ export async function splitDiagnosis(rootPath: string, note: string): Promise<Mi
         ),
       ].slice(0, 6);
       const valid = await Promise.all(candidates.map((s) => safeSource(root, s)));
-      return { topic, text, sources: candidates.filter((_, i) => valid[i]) };
+      return {
+        topic,
+        text,
+        sources: candidates.filter((_, i) => valid[i]),
+        ...(topic === "Fluxograma" && (diagrams.modules || diagrams.request) ? { diagrams } : {}),
+      };
     }),
   );
 }
