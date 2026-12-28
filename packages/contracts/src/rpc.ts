@@ -603,6 +603,7 @@ export const WS_METHODS = {
   providerAuthComplete: "provider.auth.complete",
   chatGptReconnectProfile: "provider.chatgpt.reconnect-profile",
   chatGptImportProfile: "provider.chatgpt.import-profile",
+  voiceCall: "provider.voiceCall",
   chatGptHandoffSubscribe: "provider.chatgpt.handoff.subscribe",
   providerAuthRespond: "provider.auth.respond",
   providerAuthCancel: "provider.auth.cancel",
@@ -962,6 +963,30 @@ const WsChatGptImportProfileRpc = Rpc.make(WS_METHODS.chatGptImportProfile, {
   success: ProviderAuthState,
   error: ProviderSetupRpcError,
 });
+export const VoiceCallInput = Schema.Struct({
+  threadId: ThreadId,
+  instanceId: ProviderInstanceId,
+  offer: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(65536)),
+  source: Schema.Literals(["web", "mobile"]),
+});
+export type VoiceCallInput = typeof VoiceCallInput.Type;
+export const VoiceCallEvent = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("answer"), sdp: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("ended"),
+    reason: Schema.Literals(["closed", "busy", "unsupported", "login", "failed"]),
+  }),
+]);
+export type VoiceCallEvent = typeof VoiceCallEvent.Type;
+
+// The stream owns the call. Cancelling it also closes a pending WebRTC negotiation.
+const WsVoiceCallRpc = Rpc.make(WS_METHODS.voiceCall, {
+  payload: VoiceCallInput,
+  success: VoiceCallEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 const WsChatGptHandoffSubscribeRpc = Rpc.make(WS_METHODS.chatGptHandoffSubscribe, {
   payload: ChatGptHandoffInput,
   success: ChatGptHandoffState,
@@ -2867,6 +2892,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsProviderAuthCompleteRpc,
   WsChatGptReconnectProfileRpc,
   WsChatGptImportProfileRpc,
+  WsVoiceCallRpc,
   WsChatGptHandoffSubscribeRpc,
   WsProviderAuthRespondRpc,
   WsProviderAuthCancelRpc,

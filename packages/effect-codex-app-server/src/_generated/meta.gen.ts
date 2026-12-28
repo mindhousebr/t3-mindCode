@@ -111,6 +111,8 @@ export const CLIENT_REQUEST_METHODS = {
   gitDiffToRemote: "gitDiffToRemote",
   getAuthStatus: "getAuthStatus",
   fuzzyFileSearch: "fuzzyFileSearch",
+  "thread/realtime/start": "thread/realtime/start",
+  "thread/realtime/stop": "thread/realtime/stop",
   "thread/settings/update": "thread/settings/update",
 } as const;
 
@@ -332,6 +334,8 @@ export interface ClientRequestParamsByMethod {
   readonly gitDiffToRemote: CodexSchema.GitDiffToRemoteParams;
   readonly getAuthStatus: CodexSchema.GetAuthStatusParams;
   readonly fuzzyFileSearch: CodexSchema.FuzzyFileSearchParams;
+  readonly "thread/realtime/start": CodexSchema.ThreadRealtimeStartParams;
+  readonly "thread/realtime/stop": CodexSchema.ThreadRealtimeStopParams;
   readonly "thread/settings/update": CodexSchema.ThreadSettingsUpdateParams;
 }
 
@@ -443,6 +447,8 @@ export interface ClientRequestResponsesByMethod {
   readonly gitDiffToRemote: CodexSchema.GitDiffToRemoteResponse;
   readonly getAuthStatus: CodexSchema.GetAuthStatusResponse;
   readonly fuzzyFileSearch: CodexSchema.FuzzyFileSearchResponse;
+  readonly "thread/realtime/start": CodexSchema.ThreadRealtimeStartResponse;
+  readonly "thread/realtime/stop": CodexSchema.ThreadRealtimeStopResponse;
   readonly "thread/settings/update": CodexSchema.ThreadSettingsUpdateResponse;
 }
 
@@ -673,6 +679,8 @@ export const CLIENT_REQUEST_PARAMS = {
   gitDiffToRemote: CodexSchema.GitDiffToRemoteParams,
   getAuthStatus: CodexSchema.GetAuthStatusParams,
   fuzzyFileSearch: CodexSchema.FuzzyFileSearchParams,
+  "thread/realtime/start": CodexSchema.ThreadRealtimeStartParams,
+  "thread/realtime/stop": CodexSchema.ThreadRealtimeStopParams,
   "thread/settings/update": CodexSchema.ThreadSettingsUpdateParams,
 } as const;
 
@@ -786,6 +794,8 @@ export const CLIENT_REQUEST_RESPONSES = {
   gitDiffToRemote: CodexSchema.GitDiffToRemoteResponse,
   getAuthStatus: CodexSchema.GetAuthStatusResponse,
   fuzzyFileSearch: CodexSchema.FuzzyFileSearchResponse,
+  "thread/realtime/start": CodexSchema.ThreadRealtimeStartResponse,
+  "thread/realtime/stop": CodexSchema.ThreadRealtimeStopResponse,
   "thread/settings/update": CodexSchema.ThreadSettingsUpdateResponse,
 } as const;
 

@@ -48,6 +48,8 @@ import {
   request,
   requestGuarded,
   RpcPermissionGuard,
+  runStreamGuarded,
+  type EnvironmentStreamCommandRpcTag,
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1180,6 +1182,20 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
         : options.transform(stream);
     },
   });
+}
+
+export function guardedCommandStream<R, E, Tag extends EnvironmentStreamCommandRpcTag>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, E>,
+  registry: AtomRegistry.AtomRegistry,
+  tag: Tag,
+  input: EnvironmentRpcInput<Tag>,
+) {
+  return runStreamGuarded(tag, input).pipe(
+    Stream.provideService(RpcPermissionGuard, {
+      authorize: (id, method, payload) =>
+        createCommandPermissions(runtime, method).authorize(registry, id, payload),
+    }),
+  );
 }
 
 export function createEnvironmentRpcCommand<
