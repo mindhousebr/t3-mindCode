@@ -134,11 +134,19 @@ export const VcsPullInput = Schema.Struct({
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
 
+/** A commit trailer's author, as in `Claude <noreply@anthropic.com>`. */
+export const GitCoAuthor = TrimmedNonEmptyStringSchema.check(
+  Schema.isMaxLength(320),
+  Schema.isPattern(/^[^<>\r\n]+ <[^<>\s]+@[^<>\s]+>$/),
+);
+export type GitCoAuthor = typeof GitCoAuthor.Type;
+
 export const GitRunStackedActionInput = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,
   cwd: NonBlankString,
   action: GitStackedAction,
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
+  coAuthor: Schema.optional(GitCoAuthor),
   featureBranch: Schema.optional(Schema.Boolean),
   /** The branch the user confirmed; the action fails if the checkout has moved off it. */
   expectedBranch: Schema.optional(GitRefName),
@@ -147,6 +155,19 @@ export const GitRunStackedActionInput = Schema.Struct({
   projectId: Schema.optional(ProjectId),
 });
 export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
+
+export const GitDraftCommitMessageInput = Schema.Struct({
+  cwd: NonBlankString,
+  filePaths: Schema.optional(Schema.Array(GitFilePath).check(Schema.isMinLength(1))),
+  threadId: Schema.optional(ThreadId),
+  projectId: Schema.optional(ProjectId),
+});
+export type GitDraftCommitMessageInput = typeof GitDraftCommitMessageInput.Type;
+
+export const GitDraftCommitMessageResult = Schema.Struct({
+  commitMessage: Schema.String,
+});
+export type GitDraftCommitMessageResult = typeof GitDraftCommitMessageResult.Type;
 
 export const VcsListRefsInput = Schema.Struct({
   cwd: NonBlankString,

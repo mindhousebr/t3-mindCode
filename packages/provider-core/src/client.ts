@@ -54,6 +54,8 @@ export interface ProviderClientDefinition {
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
   /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
   readonly nativeCommandsShadowSkills?: boolean;
+  /** `Name <email>` for commits credited to the agent, where its vendor publishes one. */
+  readonly commitCoAuthor?: string;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

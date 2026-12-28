@@ -1,16 +1,20 @@
 import {
+  GitBranchIcon,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
   Maximize2Icon,
   Minimize2Icon,
 } from "lucide-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
+import { useEnvironmentQuery } from "~/state/query";
+import { vcsEnvironment } from "~/state/vcs";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
@@ -21,6 +25,63 @@ import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
+
+interface GitPanelToggleProps {
+  readonly open: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly shortcutLabel: string | null;
+  readonly onToggle: () => void;
+}
+
+/** Reads the count itself, so an edit in the checkout does not re-render the chat view. */
+function GitPanelToggle({
+  open,
+  environmentId,
+  cwd,
+  shortcutLabel,
+  onToggle,
+}: GitPanelToggleProps) {
+  const gt = useGT();
+  const { data: status } = useEnvironmentQuery(
+    vcsEnvironment.status({ environmentId, input: { cwd } }),
+  );
+  const changedFiles = status?.workingTree.fileCount ?? status?.workingTree.files.length ?? 0;
+  return (
+    <SharedTooltipTrigger
+      render={<span className="relative flex shrink-0" />}
+      label={
+        shortcutLabel
+          ? gt`Toggle Git changes (${{ shortcut: shortcutLabel }})`
+          : gt`Toggle Git changes`
+      }
+      side="bottom"
+    >
+      <Toggle
+        className="shrink-0 [-webkit-app-region:no-drag]"
+        pressed={open}
+        onPressedChange={onToggle}
+        aria-label={
+          changedFiles > 0
+            ? gt`Toggle Git changes, changed files: ${{ count: changedFiles }}`
+            : gt`Toggle Git changes`
+        }
+        variant="ghost"
+        size="sm"
+      >
+        <GitBranchIcon className="size-4" />
+      </Toggle>
+      {changedFiles > 0 ? (
+        <span
+          aria-hidden
+          className="pointer-events-none absolute -end-1 top-0 min-w-3.5 rounded-full bg-primary px-1 text-center font-medium text-4xs text-primary-foreground leading-3.5 tabular-nums"
+        >
+          {changedFiles > 99 ? "99+" : changedFiles}
+        </span>
+      ) : null}
+    </SharedTooltipTrigger>
+  );
+}
 
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
@@ -37,6 +98,8 @@ export interface PanelLayoutControlsProps {
   rightPanelOpen: boolean;
   rightPanelShortcutLabel: string | null;
   rightPanelUnavailableLabel?: string;
+  /** Absent where there is no folder to run Git in. */
+  git?: GitPanelToggleProps | null;
   onToggleTerminal: () => void;
   onToggleThreadPanel: () => void;
   onToggleRightPanel: () => void;
@@ -57,6 +120,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   rightPanelOpen,
   rightPanelShortcutLabel,
   rightPanelUnavailableLabel,
+  git,
   onToggleTerminal,
   onToggleThreadPanel,
   onToggleRightPanel,
@@ -100,6 +164,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
+      {git && showRightPanelControl ? <GitPanelToggle {...git} /> : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}

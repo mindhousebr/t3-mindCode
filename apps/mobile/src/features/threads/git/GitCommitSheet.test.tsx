@@ -101,6 +101,21 @@ vi.mock("../../../components/ui/Button", () => ({
     return null;
   },
 }));
+vi.mock("../../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: () => null }));
+vi.mock("../../../state/git", () => ({ gitEnvironment: {} }));
+vi.mock("../../../state/preferences", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  return {
+    mobilePreferencesAtom: Atom.make(AsyncResult.success({})),
+    saveMobilePreferences: () => {},
+  };
+});
+vi.mock("../../../state/server", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return { serverEnvironment: { configValueAtom: () => Atom.make(null) } };
+});
+vi.mock("../../../state/use-atom-command", () => ({ useAtomCommand: () => async () => {} }));
 vi.mock("../../../state/query", () => ({
   useEnvironmentQuery: (target: {
     readonly input?: { readonly omitWorkingTreeFiles?: boolean };

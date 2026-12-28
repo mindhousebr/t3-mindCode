@@ -4,14 +4,23 @@ import { FitSheet } from "../../../components/ui/FitSheet";
 import { SheetHeader } from "../../../components/ui/SheetHeader";
 import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useState } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { errorDisplayMessage, gitCommandErrorDetail } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { commitCoAuthorName, resolveCommitCoAuthor } from "@t3tools/client-runtime/state/vcs";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
+import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
+import { gitEnvironment } from "../../../state/git";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../../state/preferences";
+import { serverEnvironment } from "../../../state/server";
+import { useAtomCommand } from "../../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../../state/query";
 import {
   gitRepositoryTargetFromRoute,
@@ -142,6 +151,56 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const selectedInsertions = selectedFiles.reduce((sum, file) => sum + file.insertions, 0);
   const selectedDeletions = selectedFiles.reduce((sum, file) => sum + file.deletions, 0);
 
+  const messages = useMessages();
+  const configAtom = serverEnvironment.configValueAtom(selectedThread?.environmentId ?? null);
+  const canDraftMessage = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.commitDrafts === true,
+  );
+  const threadModelSelection = selectedThread?.modelSelection;
+  const coAuthor = useAtomValue(configAtom, (config) =>
+    resolveCommitCoAuthor(config, threadModelSelection),
+  );
+  const creditsCoAuthor = useAtomValue(
+    mobilePreferencesAtom,
+    (preferences) =>
+      AsyncResult.isSuccess(preferences) && preferences.value.commitCoAuthor === true,
+  );
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const draftCommitMessage = useAtomCommand(gitEnvironment.draftCommitMessage, {
+    reportFailure: false,
+  });
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
+  const generateMessage = async () => {
+    if (selectedThread === null || selectedThreadCwd === null) return;
+    setIsGenerating(true);
+    setGenerateError(null);
+    const result = await draftCommitMessage({
+      environmentId: selectedThread.environmentId,
+      input: {
+        cwd: selectedThreadCwd,
+        ...(!allSelected ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
+        threadId: selectedThread.id,
+      },
+    });
+    setIsGenerating(false);
+    if (AsyncResult.isFailure(result)) {
+      const error = squashAtomCommandFailure(result);
+      setGenerateError(
+        gitCommandErrorDetail(error) ??
+          errorDisplayMessage(error, messages) ??
+          gt`Unable to generate commit message`,
+      );
+      return;
+    }
+    // Whatever was typed while it was being written wins.
+    const { commitMessage } = result.value;
+    setDialogCommitMessage((current) =>
+      current === dialogCommitMessage ? commitMessage : current,
+    );
+  };
+
   const runCommitAction = async (featureBranch: boolean) => {
     if (
       !canWriteSourceControl ||
@@ -231,6 +290,35 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         <Text className="text-xs text-foreground-muted">
           <T>Leave empty to generate a message automatically.</T>
         </Text>
+        {canDraftMessage ? (
+          <Button
+            label={gt`Generate message`}
+            tone="secondary"
+            size="compact"
+            loading={isGenerating}
+            disabled={!canWriteSourceControl || noneSelected || busy || isGenerating}
+            onPress={() => void generateMessage()}
+          />
+        ) : null}
+        {generateError !== null ? (
+          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+            {generateError}
+          </Text>
+        ) : null}
+        {coAuthor !== null ? (
+          <View className="min-h-11 flex-row items-center justify-between gap-3">
+            <Text className="flex-1 text-sm text-foreground">
+              <T>
+                Add <Var>{commitCoAuthorName(coAuthor)}</Var> as co-author
+              </T>
+            </Text>
+            <ThemedSwitch
+              accessibilityLabel={gt`Add ${{ name: commitCoAuthorName(coAuthor) }} as co-author`}
+              value={creditsCoAuthor}
+              onValueChange={(commitCoAuthor) => void savePreferences({ commitCoAuthor })}
+            />
+          </View>
+        ) : null}
       </View>
       <View>
         <View className="flex-row items-center justify-between gap-2 pb-2">

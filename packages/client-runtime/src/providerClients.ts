@@ -50,6 +50,7 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["GPT-", "GPT "],
     acpRegistryAgentIds: ["codex-acp"],
     settingsSchema: CodexSettings,
+    commitCoAuthor: "Codex <noreply@openai.com>",
   },
   {
     driverKind: ProviderDriverKind.make("claudeAgent"),
@@ -57,6 +58,7 @@ export const providerClients = makeProviderClientRegistry([
     modelFamilies: ["Claude "],
     acpRegistryAgentIds: ["claude-acp"],
     settingsSchema: ClaudeSettings,
+    commitCoAuthor: "Claude <noreply@anthropic.com>",
   },
   cursorClient,
   fxClient,

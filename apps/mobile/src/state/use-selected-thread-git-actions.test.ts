@@ -72,6 +72,7 @@ vi.mock("./use-vcs-action-state", () => ({
     state.results.push(result),
   noteRepositoryGitAction: (action: { cwd: string }) => state.repositoryActions.push(action),
 }));
+vi.mock("./commit-co-author", () => ({ readCommitCoAuthor: () => undefined }));
 vi.mock("../lib/uuid", () => ({ uuidv4: () => "action" }));
 vi.mock("./threads", () => ({
   threadEnvironment: {

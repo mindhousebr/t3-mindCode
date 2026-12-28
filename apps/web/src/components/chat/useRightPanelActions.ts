@@ -132,6 +132,18 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     open(activeThreadRef, "diff");
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
+  const addGitSurface = () => {
+    if (!activeThreadRef || gitCwd === null) return false;
+    useRightPanelStore.getState().open(activeThreadRef, "git");
+  };
+  const addGitSurfaceStable = useStableCallback(addGitSurface);
+  const toggleGitSurface = () => {
+    if (activeThreadRef && rightPanelOpen && activeRightPanelSurface?.kind === "git") {
+      return useRightPanelStore.getState().close(activeThreadRef);
+    }
+    return addGitSurface();
+  };
+  const toggleGitSurfaceStable = useStableCallback(toggleGitSurface);
   const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
     void addBrowserSurface({
@@ -364,6 +376,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     },
     "threadPanel.toggle": () => toggleThreadPanel(),
     "diff.toggle": () => onToggleDiff(),
+    "git.toggle": () => toggleGitSurface(),
   } satisfies ChatShortcutCommands;
 
   return {
@@ -372,6 +385,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
+    addGitSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,
@@ -387,6 +401,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
+    toggleGitSurfaceStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
   };

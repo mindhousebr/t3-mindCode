@@ -610,6 +610,7 @@ function runStackedAction(
     action: "commit" | "push" | "create_pr" | "commit_push" | "commit_push_pr";
     actionId?: string;
     commitMessage?: string;
+    coAuthor?: string;
     featureBranch?: boolean;
     expectedBranch?: string;
     filePaths?: readonly string[];
@@ -2504,6 +2505,56 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect((yield* runGit(repoDir, ["log", "-1", "--pretty=%B"])).stdout.trimEnd()).toBe(
         "Fix the parser\n\n    parse(input)\n    render(output)",
       );
+    }),
+  );
+
+  it.effect("adds the co-author to the message's existing trailers once", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const { manager } = yield* makeManager();
+      const coAuthor = "Claude <noreply@anthropic.com>";
+      const commit = Effect.fnUntraced(function* (content: string, commitMessage: string) {
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), content);
+        yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage,
+          coAuthor,
+        });
+        return (yield* runGit(repoDir, ["log", "-1", "--pretty=%(trailers:only)"])).stdout.trim();
+      });
+      const trailer = `Co-authored-by: ${coAuthor}`;
+
+      expect(yield* commit("one\n", "Subject only")).toBe(trailer);
+      expect(yield* commit("two\n", "Subject\n\nBody.\n\nRefs: #1")).toBe(`Refs: #1\n${trailer}`);
+      expect(yield* commit("three\n", `Subject\n\n${trailer}`)).toBe(trailer);
+    }),
+  );
+
+  it.effect("drafts a message for the selected files without touching the index", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "picked.txt"), "picked\n");
+      NodeFS.writeFileSync(NodePath.join(repoDir, "other.txt"), "other\n");
+      const before = (yield* runGit(repoDir, ["status", "--porcelain"])).stdout;
+      let described = "";
+      const { manager } = yield* makeManager({
+        textGeneration: {
+          generateCommitMessage: (input) => {
+            described = input.stagedSummary;
+            return Effect.succeed({ subject: "Add picked", body: "Why." });
+          },
+        },
+      });
+
+      const draft = yield* manager.draftCommitMessage({ cwd: repoDir, filePaths: ["picked.txt"] });
+
+      expect(draft.commitMessage).toBe("Add picked\n\nWhy.");
+      expect(described).toContain("picked.txt");
+      expect(described).not.toContain("other.txt");
+      expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout).toBe(before);
     }),
   );
 
