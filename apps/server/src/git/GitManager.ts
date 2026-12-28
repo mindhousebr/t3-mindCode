@@ -38,6 +38,8 @@ import {
   GitStackedAction,
   VcsStatusInput,
   VcsStatusResult,
+  type GitDraftCommitMessageInput,
+  type GitDraftCommitMessageResult,
   GitManagerError,
   GitPullRequestMaterializationError,
   GitManagerServiceError,
@@ -294,6 +296,10 @@ export class GitManager extends Context.Service<
       input: GitRunStackedActionInput,
       options?: GitRunStackedActionOptions,
     ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
+    /** Writes a message for the pending changes without committing or staging them. */
+    readonly draftCommitMessage: (
+      input: GitDraftCommitMessageInput,
+    ) => Effect.Effect<GitDraftCommitMessageResult, GitManagerServiceError>;
     /** Pushes the checkout's branch when needed, then opens its PR or returns the one already open. */
     readonly createPullRequest: (input: {
       readonly cwd: string;
@@ -820,6 +826,19 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
       .replace(/^(?:[ \t]*\n)+/, "")
       .trimEnd(),
   };
+}
+
+const TRAILER_LINE = /^[A-Za-z0-9-]+: \S/;
+
+function commitBodyWithCoAuthor(body: string, coAuthor: string | undefined): string {
+  if (coAuthor === undefined) return body;
+  const trailer = `Co-authored-by: ${coAuthor}`;
+  const lines = body.split("\n");
+  if (lines.some((line) => line.trim().toLowerCase() === trailer.toLowerCase())) return body;
+  // Git reads trailers from the last paragraph only, so join one that is already there.
+  const lastParagraph = lines.slice(lines.findLastIndex((line) => line.trim() === "") + 1);
+  const separator = lastParagraph.every((line) => TRAILER_LINE.test(line)) ? "\n" : "\n\n";
+  return body.length === 0 ? trailer : `${body}${separator}${trailer}`;
 }
 
 // A branch remote of "." tracks another local branch, which no change request can have as its head.
@@ -3019,6 +3038,7 @@ export const make = Effect.gen(function* () {
     progressReporter?: GitActionProgressReporter,
     actionId?: string,
     expectedBranch?: string,
+    coAuthor?: string,
   ) {
     const emit = (event: GitActionProgressPayload) =>
       progressReporter && actionId
@@ -3110,7 +3130,7 @@ export const make = Effect.gen(function* () {
           }
         : null;
     const committed = yield* gitCore
-      .commit(cwd, suggestion.subject, suggestion.body, {
+      .commit(cwd, suggestion.subject, commitBodyWithCoAuthor(suggestion.body, coAuthor), {
         timeoutMs: COMMIT_TIMEOUT_MS,
         ...(expectedBranch !== undefined ? { expectedBranch } : {}),
         stage: {
@@ -5049,6 +5069,67 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const textGenerationSettingsFor = Effect.fn("GitManager.textGenerationSettingsFor")(function* (
+    operation: string,
+    input: {
+      readonly cwd: string;
+      readonly threadId?: ThreadId | undefined;
+      readonly projectId?: ProjectId | undefined;
+    },
+  ) {
+    return yield* projectSettingsFor(input).pipe(
+      Effect.flatMap(({ settings, projectId }) =>
+        settings.sourceControlWriterModelSelection === null
+          ? Effect.succeed({
+              modelSelection: settings.textGenerationModelSelection,
+              projectId,
+              style: settings.sourceControlWritingStyle,
+            })
+          : providerRegistry.getProviders.pipe(
+              Effect.map((providers) => ({
+                modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
+                  settings,
+                  providers,
+                  projectId,
+                ),
+                projectId,
+                style: settings.sourceControlWritingStyle,
+              })),
+            ),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new GitManagerError({
+            operation,
+            cwd: input.cwd,
+            detail: "Failed to get server settings.",
+            cause,
+          }),
+      ),
+    );
+  });
+
+  const draftCommitMessage: GitManager["Service"]["draftCommitMessage"] = Effect.fn(
+    "GitManager.draftCommitMessage",
+  )(function* (input) {
+    const settings = yield* textGenerationSettingsFor("draftCommitMessage", input);
+    const { branch } = yield* gitCore.statusDetails(input.cwd, { includeNumstat: false });
+    const suggestion = yield* resolveCommitAndBranchSuggestion({
+      cwd: input.cwd,
+      branch,
+      ...(input.filePaths ? { filePaths: input.filePaths } : {}),
+      settings,
+    });
+    if (suggestion === null) {
+      return yield* new GitManagerError({
+        operation: "draftCommitMessage",
+        cwd: input.cwd,
+        detail: "There are no changes to describe.",
+      });
+    }
+    return { commitMessage: suggestion.commitMessage };
+  });
+
   const runStackedAction: GitManager["Service"]["runStackedAction"] = Effect.fn("runStackedAction")(
     function* (input, options) {
       const progress = yield* createProgressEmitter(input, options);
@@ -5113,36 +5194,7 @@ export const make = Effect.gen(function* () {
         let commitMessageForStep = input.commitMessage;
         let preResolvedCommitSuggestion: CommitAndBranchSuggestion | undefined = undefined;
 
-        const textGenerationSettings = yield* projectSettingsFor(input).pipe(
-          Effect.flatMap(({ settings, projectId }) =>
-            settings.sourceControlWriterModelSelection === null
-              ? Effect.succeed({
-                  modelSelection: settings.textGenerationModelSelection,
-                  projectId,
-                  style: settings.sourceControlWritingStyle,
-                })
-              : providerRegistry.getProviders.pipe(
-                  Effect.map((providers) => ({
-                    modelSelection: ServerSettings.resolveSourceControlWriterModelSelection(
-                      settings,
-                      providers,
-                      projectId,
-                    ),
-                    projectId,
-                    style: settings.sourceControlWritingStyle,
-                  })),
-                ),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new GitManagerError({
-                operation: "runStackedAction",
-                cwd: input.cwd,
-                detail: "Failed to get server settings.",
-                cause,
-              }),
-          ),
-        );
+        const textGenerationSettings = yield* textGenerationSettingsFor("runStackedAction", input);
 
         if (input.featureBranch) {
           yield* Ref.set(currentPhase, Option.some("branch"));
@@ -5194,6 +5246,7 @@ export const make = Effect.gen(function* () {
                   options?.progressReporter,
                   progress.actionId,
                   stepBranch,
+                  input.coAuthor,
                 ),
               ),
             )
@@ -5332,6 +5385,7 @@ export const make = Effect.gen(function* () {
     resolvePullRequest,
     preparePullRequestThread,
     runStackedAction,
+    draftCommitMessage,
     createPullRequest,
     subscribePullRequestStateChanges: PubSub.subscribe(pullRequestStateChanges).pipe(
       Effect.map((subscription) => Stream.fromSubscription(subscription)),

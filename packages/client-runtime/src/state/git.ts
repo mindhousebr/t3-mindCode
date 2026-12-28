@@ -23,5 +23,14 @@ export function createGitEnvironmentAtoms<R, E>(
       onSettled: ({ environmentId, input }, registry) =>
         invalidateCachedVcsRefs(registry, { environmentId, cwd: input.cwd }),
     }),
+    // Reads the checkout without changing it, so it does not wait behind running Git commands.
+    draftCommitMessage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:git:draft-commit-message",
+      tag: WS_METHODS.gitDraftCommitMessage,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input]),
+      },
+    }),
   };
 }

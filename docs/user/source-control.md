@@ -44,6 +44,16 @@ Name repositories as `PROJECT/repository`, or `~user/repository` for a personal 
 
 > Note: With several `gt` servers and no `fj` login, `owner/repo` and newly published repositories go to `gt`'s default server (`gt config set default_host https://your-server`). With several `gt` accounts on one server, pick one with `gt auth switch <user> --host https://your-server`. If an SSH remote uses a different host name than the server's web address, run `gt config set ssh_host <ssh-host> --host https://your-server`.
 
+## Commit from the Git tab
+
+On web and desktop, select the branch icon at the top right, or run **Show Git changes** from the command palette, to open the **Git** tab. The number on the icon is how many files have uncommitted changes. On mobile, commit from the thread's Git menu.
+
+- **Choose files**: Clear a file's checkbox to leave it out of the commit. Select a file to see its diff.
+- **Write the message**: Type one, or select the robot icon (**Generate message** on mobile) to have your text generation model write one you can edit before committing. An empty message is generated during the commit.
+- **Credit the agent**: Turn on **Add … as co-author** to add a `Co-authored-by` line for the thread's agent. T3 Code remembers the choice on this device and also applies it to commits from **Git actions**. It appears for Claude, Codex, and GitHub Copilot threads.
+- **Go further**: The arrow beside **Commit** also pushes, opens a pull request, or commits on a new branch.
+- **Review**: When the branch has a pull request, **Review** opens it so you can approve or merge it.
+
 ## Show Git actions
 
 Web and desktop hide **Git actions** by default, even after an update if you have no saved preference. To show the row, turn on **Git actions** in the thread details card's right-click menu or in **Settings → Appearance → Thread details**.

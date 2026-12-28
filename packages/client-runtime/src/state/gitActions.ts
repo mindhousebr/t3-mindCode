@@ -3,6 +3,9 @@ import type {
   GitStackedAction,
   VcsStatusResult,
 } from "@t3tools/contracts/git";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import { getProviderClient } from "../providerClients.ts";
 import { type ChangeRequestTerminology, sourceControlClients } from "../sourceControlClients.ts";
 import { mSource, msg, select, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -44,6 +47,24 @@ export type GitActionRequestInput = Pick<
   GitRunStackedActionInput,
   "action" | "commitMessage" | "featureBranch" | "expectedBranch" | "filePaths"
 >;
+
+/** `Name <email>` of the agent a commit can credit; null where the server or provider has none. */
+export function resolveCommitCoAuthor(
+  config: Pick<ServerConfig, "environment" | "providers"> | null | undefined,
+  modelSelection: ModelSelection | null | undefined,
+): string | null {
+  if (!config || !modelSelection || config.environment.capabilities.commitDrafts !== true) {
+    return null;
+  }
+  const driver = config.providers.find(
+    (provider) => provider.instanceId === modelSelection.instanceId,
+  )?.driver;
+  return getProviderClient(driver)?.commitCoAuthor ?? null;
+}
+
+export function commitCoAuthorName(coAuthor: string): string {
+  return coAuthor.slice(0, coAuthor.indexOf(" <"));
+}
 
 export function changeRequestTerminologyFor(
   gitStatus: VcsStatusResult | null,

@@ -23,7 +23,8 @@ export interface ToolCallDiffTarget {
 export type DiffPanelSelection =
   | ({ kind: "tool-call" } & ToolCallDiffTarget)
   | { kind: "branch"; baseRef: string | null }
-  | { kind: "unstaged" }
+  /** The file is named from the repository root, as Git status names it. */
+  | { kind: "unstaged"; filePath?: string; revealRequestId?: number }
   /** Follows the thread's newest turn, falling back to the branch while it has none. */
   | { kind: "latest-turn" }
   | { kind: "commit"; sha: string; baseRef: string | null }
@@ -62,6 +63,8 @@ interface DiffPanelStoreState {
   /** Records the checkout the commit came from; null is the thread's folder. */
   selectCommit: (ref: ScopedThreadRef, sha: string, repositoryPath: string | null) => void;
   selectGitRepository: (ref: ScopedThreadRef, repositoryPath: string | null) => void;
+  /** Opens the uncommitted changes of the thread's own folder at one file. */
+  selectUnstagedFile: (ref: ScopedThreadRef, filePath: string) => void;
   reconcileTurnSelection: (ref: ScopedThreadRef, availableTurnIds: ReadonlyArray<RunId>) => void;
   removeThread: (ref: ScopedThreadRef) => void;
 }
@@ -210,6 +213,29 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
             repositoryPath,
           ),
         })),
+      selectUnstagedFile: (ref, filePath) =>
+        set((state) => {
+          const threadKey = scopedThreadKey(ref);
+          const previous = state.byThreadKey[threadKey];
+          const next = withScope(state, ref, "unstaged");
+          return {
+            ...next,
+            byThreadKey: {
+              ...next.byThreadKey,
+              [threadKey]: {
+                kind: "unstaged",
+                filePath,
+                revealRequestId:
+                  (previous?.kind === "unstaged" ? (previous.revealRequestId ?? 0) : 0) + 1,
+              },
+            },
+            gitRepositoryPathByThreadKey: withGitRepositoryPath(
+              state.gitRepositoryPathByThreadKey,
+              threadKey,
+              null,
+            ),
+          };
+        }),
       reconcileTurnSelection: (ref, availableTurnIds) => {
         const state = get();
         const threadKey = scopedThreadKey(ref);

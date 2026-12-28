@@ -1,9 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { commitCoAuthorName, resolveCommitCoAuthor } from "@t3tools/client-runtime/state/vcs";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -11,13 +12,17 @@ import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { formatQueryError } from "../../../state/forge.ts";
 import { useOptionalAtomValue } from "../../../state/optionalAtom.ts";
+import { preferencesAtom, savePreferences } from "../../../state/preferences.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { serverEnvironment } from "../../../state/server.ts";
+import { environmentThreadShells } from "../../../state/threads.ts";
 import { vcsEnvironment } from "../../../state/vcs.ts";
 import { ActivityIndicator } from "../../../ui/ActivityIndicator.tsx";
 import { Button } from "../../../ui/Button.tsx";
 import { Icon } from "../../../ui/Icon.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
 import { ScrollPage } from "../../../ui/ScrollPage.tsx";
+import { Switch } from "../../../ui/Switch.tsx";
 import { useTheme } from "../../../ui/theme.ts";
 import { dismissKeyboard } from "../../../ui/uikit.ts";
 import { CardGroup } from "../../pull-requests/PullRequestUI.tsx";
@@ -28,7 +33,12 @@ import {
   type RetainedCommitDraft,
   settleRetainedCommitDraft,
 } from "./commitDraft.ts";
-import { returnToThread, runThreadGitAction, useThreadGit } from "./threadGit.ts";
+import {
+  draftThreadCommitMessage,
+  returnToThread,
+  runThreadGitAction,
+  useThreadGit,
+} from "./threadGit.ts";
 
 // The screen closes on submit, but a reopened screen needs to observe the action settling.
 const retainedDraftsAtom = Atom.make<ReadonlyMap<string, RetainedCommitDraft>>(new Map()).pipe(
@@ -133,6 +143,37 @@ export function GitCommitScreen() {
   const canCommit =
     git.canWrite && hasCurrentFiles && selected.length > 0 && !busy && target !== null;
 
+  const configAtom = serverEnvironment.configValueAtom(threadRef.environmentId);
+  const canDraftMessage = useAtomValue(
+    configAtom,
+    (config) => config?.environment.capabilities.commitDrafts === true,
+  );
+  const threadModelSelection = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(threadRef),
+    (shell) => shell?.modelSelection,
+  );
+  const coAuthor = useAtomValue(configAtom, (config) =>
+    resolveCommitCoAuthor(config, threadModelSelection),
+  );
+  const creditsCoAuthor = useAtomValue(preferencesAtom, (prefs) => prefs.commitCoAuthor);
+  const [generating, setGenerating] = useState(false);
+  const messageRef = useRef(message);
+  const generateMessage = async () => {
+    if (target === null) return;
+    const requestedFrom = message;
+    messageRef.current = message;
+    setGenerating(true);
+    const drafted = await draftThreadCommitMessage(
+      target,
+      allSelected ? undefined : selected.map((file) => file.path),
+    );
+    setGenerating(false);
+    // Whatever was typed while it was being written wins.
+    if (drafted === null || messageRef.current !== requestedFrom) return;
+    setMessage(drafted);
+    setMessageResetKey((current) => current + 1);
+  };
+
   const commit = async (featureBranch: boolean) => {
     if (!canCommit || target === null || (featureBranch && !git.canChangeBranch)) return;
     dismissKeyboard();
@@ -213,13 +254,39 @@ export function GitCommitScreen() {
               multiline
               defaultValue={message}
               placeholder={m(msg("Describe your changes…"))}
-              onTextChanged={(change) => setMessage(change.text)}
+              onTextChanged={(change) => {
+                messageRef.current = change.text;
+                setMessage(change.text);
+              }}
               layout={{ minHeight: 96, maxHeight: 240 }}
             />
           </View>
           <Text fontSize={12} color={theme.secondary}>
             {m(msg("Leave empty to generate a message automatically."))}
           </Text>
+          {canDraftMessage ? (
+            <Button
+              label={generating ? m(msg("Generating…")) : m(msg("Generate message"))}
+              tone="secondary"
+              compact
+              disabled={!canCommit || generating}
+              onPress={() => void generateMessage()}
+            />
+          ) : null}
+          {coAuthor !== null ? (
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 44 }}>
+              <Text fontSize={14} color={theme.foreground} numberOfLines={0} layout={{ flex: 1 }}>
+                {m(msg`Add ${{ name: commitCoAuthorName(coAuthor) }} as co-author`)}
+              </Text>
+              <Switch
+                value={creditsCoAuthor}
+                accessibilityTitle={m(
+                  msg`Add ${{ name: commitCoAuthorName(coAuthor) }} as co-author`,
+                )}
+                onChange={(commitCoAuthor) => savePreferences({ commitCoAuthor })}
+              />
+            </View>
+          ) : null}
         </View>
         <View key="files" layout={{ gap: 8 }}>
           <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>

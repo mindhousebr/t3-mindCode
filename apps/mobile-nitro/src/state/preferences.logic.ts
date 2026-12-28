@@ -313,6 +313,8 @@ const Preferences = Schema.Struct({
   streamingHapticsEnabled: Schema.Boolean,
   /** Scale attached images down to 2000px on the longest edge. */
   resizeImageAttachments: Schema.Boolean,
+  /** Credits the thread's agent as co-author on commits made from Git actions. */
+  commitCoAuthor: Schema.Boolean,
   /** Open a thread at its last user message instead of its end. */
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
@@ -378,6 +380,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsOnlyWhenNeeded: false,
   streamingHapticsEnabled: false,
   resizeImageAttachments: true,
+  commitCoAuthor: false,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
 };
@@ -647,6 +650,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.streamingHapticsEnabled,
       DEFAULT_PREFERENCES.streamingHapticsEnabled,
     ),
+    commitCoAuthor: boolOr(record.commitCoAuthor, DEFAULT_PREFERENCES.commitCoAuthor),
     resizeImageAttachments: boolOr(
       record.resizeImageAttachments,
       DEFAULT_PREFERENCES.resizeImageAttachments,

@@ -18,6 +18,8 @@ import {
   type GitManagerServiceError,
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
+  type GitDraftCommitMessageInput,
+  type GitDraftCommitMessageResult,
   type GitPullRequestRefInput,
   type VcsPullResult,
   type GitResolvePullRequestResult,
@@ -93,6 +95,9 @@ export class GitWorkflowService extends Context.Service<
       input: GitRunStackedActionInput,
       options?: GitManager.GitRunStackedActionOptions,
     ) => Effect.Effect<GitRunStackedActionResult, GitManagerServiceError>;
+    readonly draftCommitMessage: (
+      input: GitDraftCommitMessageInput,
+    ) => Effect.Effect<GitDraftCommitMessageResult, GitManagerServiceError>;
     readonly resolvePullRequest: (
       input: GitPullRequestRefInput,
     ) => Effect.Effect<GitResolvePullRequestResult, GitManagerServiceError>;
@@ -225,6 +230,7 @@ type GitWorkflowManager = Pick<
   | "resolvePullRequest"
   | "preparePullRequestThread"
   | "runStackedAction"
+  | "draftCommitMessage"
   | "createWorktree"
   | "prepareWorktreeCheckout"
   | "updateWorktreeSubmodules"
@@ -511,6 +517,10 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
         ),
       );
     }),
+    draftCommitMessage: routeGitManager(
+      "GitWorkflowService.draftCommitMessage",
+      gitManager.draftCommitMessage,
+    ),
     resolvePullRequest: routeGitManager(
       "GitWorkflowService.resolvePullRequest",
       gitManager.resolvePullRequest,
@@ -684,6 +694,7 @@ export const layerGitOnly = Layer.effect(
       resolvePullRequest: () => unsupported("resolvePullRequest"),
       preparePullRequestThread: () => unsupported("preparePullRequestThread"),
       runStackedAction: () => unsupported("runStackedAction"),
+      draftCommitMessage: () => unsupported("draftCommitMessage"),
       createWorktree: (input, options) => git.createWorktree(input, options),
       prepareWorktreeCheckout: git.prepareWorktreeCheckout,
       updateWorktreeSubmodules: (input) => git.updateWorktreeSubmodules(input.worktreePath),

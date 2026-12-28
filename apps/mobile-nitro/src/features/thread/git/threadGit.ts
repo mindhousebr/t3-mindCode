@@ -7,6 +7,7 @@ import {
   type DefaultBranchConfirmableAction,
   type GitActionRequestInput,
   requiresDefaultBranchConfirmation,
+  resolveCommitCoAuthor,
   type RunVcsStackedActionInput,
   type VcsActionOperation,
   vcsActionLabelText,
@@ -40,6 +41,7 @@ import {
   readEnvironmentScope,
   useEnvironmentScope,
 } from "../../../state/server.ts";
+import { readPreferences } from "../../../state/preferences.ts";
 import { workspaceConnections } from "../../../state/threadList.ts";
 import {
   environmentProjects,
@@ -48,7 +50,7 @@ import {
   projectAtomOrNone,
   threadEnvironment,
 } from "../../../state/threads.ts";
-import { vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
+import { gitEnvironment, vcsActionManager, vcsEnvironment } from "../../../state/vcs.ts";
 import { hideToast, showAlert, showToast } from "../../../ui/uikit.ts";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
@@ -348,6 +350,37 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
   });
 }
 
+/** The agent to credit on the thread's next commit, or undefined while the switch is off. */
+function readCommitCoAuthor(target: ThreadGitTarget): string | undefined {
+  if (!readPreferences().commitCoAuthor) return undefined;
+  const config = appAtomRegistry.get(serverEnvironment.configValueAtom(target.environmentId));
+  const shell = appAtomRegistry.get(environmentThreadShells.quietThreadShellAtom(target));
+  return resolveCommitCoAuthor(config, shell?.modelSelection) ?? undefined;
+}
+
+/** Null when no message came back; the failure has been shown. */
+export async function draftThreadCommitMessage(
+  target: ThreadGitTarget,
+  filePaths: ReadonlyArray<string> | undefined,
+): Promise<string | null> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    gitEnvironment.draftCommitMessage,
+    {
+      environmentId: target.environmentId,
+      input: {
+        cwd: target.cwd,
+        ...(filePaths ? { filePaths: [...filePaths] } : {}),
+        threadId: target.threadId,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (AsyncResult.isSuccess(result)) return result.value.commitMessage;
+  showFailure(failureMessage(result, m(msg("Unable to generate commit message"))));
+  return null;
+}
+
 export function runThreadGitAction(
   target: ThreadGitTarget,
   input: GitActionRequestInput & Pick<RunVcsStackedActionInput, "onProgress">,
@@ -358,6 +391,10 @@ export function runThreadGitAction(
     "run_change_request",
     m(msg("Running source control action")),
     async () => {
+      const coAuthor =
+        input.action === "push" || input.action === "create_pr"
+          ? undefined
+          : readCommitCoAuthor(target);
       const result = await runAtomCommand(
         appAtomRegistry,
         vcsActionManager.runStackedAction({
@@ -371,6 +408,7 @@ export function runThreadGitAction(
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(coAuthor !== undefined ? { coAuthor } : {}),
           threadId: target.threadId,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         },

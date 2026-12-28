@@ -45,6 +45,7 @@ const PreviewPanel = lazyPanel(async () => ({
   default: (await import("../preview/PreviewPanel")).PreviewPanel,
 }));
 const DiffPanel = lazyPanel(() => import("../DiffPanel"));
+const GitPanel = lazyPanel(() => import("../GitPanel"));
 const DevicePanel = lazyPanel(async () => ({
   default: (await import("../device/DevicePanel")).DevicePanel,
 }));
@@ -102,6 +103,11 @@ interface RightPanelSurfaceContentProps {
   readonly terminal: RightPanelTerminalProps;
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
+  readonly git: {
+    readonly cwd: string | null;
+    readonly name: string;
+    readonly draftId?: DraftId;
+  };
   readonly files: RightPanelFileProps;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly onBackToSubagents?: (() => void) | undefined;
@@ -287,6 +293,17 @@ function SelectedSurface(props: RightPanelSurfaceContentProps) {
             visible={visible}
           />
         </Suspense>
+      );
+    case "git":
+      return (
+        <GitPanel
+          key={scopedThreadKey(threadRef)}
+          threadRef={threadRef}
+          gitCwd={props.git.cwd}
+          name={props.git.name}
+          {...(props.git.draftId ? { draftId: props.git.draftId } : {})}
+          visible={visible}
+        />
       );
     case "pull-request": {
       const pullRequest = props.pullRequest;

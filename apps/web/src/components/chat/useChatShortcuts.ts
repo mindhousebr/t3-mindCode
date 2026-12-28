@@ -280,6 +280,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       command === "rightPanel.toggleMaximized" ||
       command === "terminal.toggle" ||
       command === "diff.toggle" ||
+      command === "git.toggle" ||
       command === "threadPanel.toggle";
     if (isBlockedByOpenLayer) {
       const selector =

@@ -63,6 +63,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   BotIcon,
+  GitBranchIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   GiftIcon,
@@ -1788,6 +1789,16 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    actionItems.push({
+      kind: "action",
+      value: "action:open-git-changes",
+      searchTerms: ["git", "commit", "changes", "source control", "push", "branch", "panel"],
+      title: gt`Show Git changes`,
+      icon: <GitBranchIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        useRightPanelStore.getState().open(threadRef, "git");
+      },
+    });
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||

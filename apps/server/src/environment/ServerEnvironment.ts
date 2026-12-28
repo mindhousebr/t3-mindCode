@@ -270,6 +270,7 @@ export const make = Effect.gen(function* () {
       projectProviderInstanceOverrides: true,
       threadSnooze: true,
       threadForceStop: true,
+      commitDrafts: true,
       hostPressure: true,
       environmentThemes: true,
       usageLimitSources: true,

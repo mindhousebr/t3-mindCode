@@ -552,9 +552,10 @@ export default function DiffPanel({
     diffSelection.kind === "branch" || diffSelection.kind === "commit"
       ? diffSelection.baseRef
       : null;
-  const selectedFilePath = diffSelection.kind === "turn" ? (diffSelection.filePath ?? null) : null;
-  const selectedFileRevealRequestId =
-    diffSelection.kind === "turn" ? diffSelection.revealRequestId : 0;
+  const revealSelection =
+    diffSelection.kind === "turn" || diffSelection.kind === "unstaged" ? diffSelection : null;
+  const selectedFilePath = revealSelection?.filePath ?? null;
+  const selectedFileRevealRequestId = revealSelection?.revealRequestId ?? 0;
   const selectedTurn =
     selectedRunId === null
       ? undefined

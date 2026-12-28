@@ -103,6 +103,7 @@ describe("decodePreferences", () => {
           projectEnvironmentId: EnvironmentId.make("env-1"),
         },
       ],
+      commitCoAuthor: true,
       workingShelfEnabled: false,
       boringSidebarEnabled: true,
       foldBackgroundUpdates: true,

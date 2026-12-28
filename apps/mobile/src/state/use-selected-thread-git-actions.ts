@@ -31,6 +31,7 @@ import {
   environmentConnectedAtom,
   setPendingConnectionError,
 } from "./use-remote-environment-registry";
+import { readCommitCoAuthor } from "./commit-co-author";
 import { useAtomCommand } from "./use-atom-command";
 import type { GitRepositoryTarget } from "./thread-git-target";
 import {
@@ -420,6 +421,10 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
       "run_change_request",
       m(msg("Running source control action")),
       async ({ thread, cwd }) => {
+        const coAuthor =
+          input.action === "push" || input.action === "create_pr"
+            ? undefined
+            : readCommitCoAuthor(thread);
         const result = await runStackedAction({
           actionId,
           action: input.action,
@@ -427,6 +432,7 @@ export function useSelectedThreadGitActions(repository?: GitRepositoryTarget) {
           ...(input.featureBranch ? { featureBranch: input.featureBranch } : {}),
           ...(input.expectedBranch !== undefined ? { expectedBranch: input.expectedBranch } : {}),
           ...(input.filePaths?.length ? { filePaths: [...input.filePaths] } : {}),
+          ...(coAuthor !== undefined ? { coAuthor } : {}),
           threadId: thread.id,
           ...(input.onProgress ? { onProgress: input.onProgress } : {}),
         });

@@ -5018,6 +5018,7 @@ const layerWsRpc = (
                 ),
               ),
             ),
+          [WS_METHODS.gitDraftCommitMessage]: (input) => gitWorkflow.draftCommitMessage(input),
           [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
           [WS_METHODS.gitPreparePullRequestThread]: (input) =>
             (input.mode === "local"
