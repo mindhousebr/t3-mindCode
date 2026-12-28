@@ -47,6 +47,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as VoiceCall from "../speech/VoiceCall.ts";
+import type { ProviderVoiceCall } from "@t3tools/provider-core/server/driver";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -389,6 +391,75 @@ it.effect.each([
     }
   }).pipe(Effect.provide(layer));
 });
+
+it.effect(
+  "a voice stream exclusively forwards speech to its Codex thread and releases it on hangup",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const threadId = ThreadId.make("thread:voice");
+      const projectId = ProjectId.make("project:voice");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("voice-create"),
+        threadId,
+        projectId,
+        title: "Voice",
+        modelSelection,
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* threads.sendToThread({
+        projectId,
+        threadId,
+        commandId: CommandId.make("first"),
+        messageId: MessageId.make("first"),
+        text: "Initial request",
+        attachments: [],
+        mode: "auto",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const input = {
+        threadId,
+        instanceId: codexInstanceId,
+        source: "web" as const,
+        offer: "test",
+      };
+      const ready = yield* Deferred.make<ProviderVoiceCall>();
+      const provider = {
+        enabled: true,
+        voiceCall: (request: ProviderVoiceCall) =>
+          Deferred.succeed(ready, request).pipe(Effect.as({ sdp: "answer", closed: Effect.never })),
+      };
+      const open = yield* VoiceCall.make(() => Effect.succeed(provider));
+      const first = yield* Stream.runDrain(open(input)).pipe(Effect.forkScoped);
+      const request = yield* Deferred.await(ready);
+      expect(request.history).toEqual([{ role: "user", text: "Initial request" }]);
+      expect(yield* Stream.runHead(open(input))).toEqual(
+        Option.some({ type: "ended", reason: "busy" }),
+      );
+      expect(
+        yield* Stream.runHead(open({ ...input, instanceId: ProviderInstanceId.make("other") })),
+      ).toEqual(Option.some({ type: "ended", reason: "unsupported" }));
+      yield* request.send("test-turn", "Check the file");
+      yield* request.send("test-turn", "Check the file");
+      yield* Fiber.interrupt(first);
+      expect(yield* Stream.runHead(open(input))).toEqual(
+        Option.some({ type: "answer", sdp: "answer" }),
+      );
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      expect(projection.messages.map(({ text }) => text)).toEqual([
+        "Initial request",
+        "Check the file",
+      ]);
+    }).pipe(Effect.provide(makeLayer())),
+);
 
 it.effect("sendToThread steer starts one turn when no turn is running", () => {
   const projectId = ProjectId.make("project:steer-idle");

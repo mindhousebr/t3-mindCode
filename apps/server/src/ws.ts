@@ -299,6 +299,7 @@ import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
+import * as VoiceCall from "./speech/VoiceCall.ts";
 import { memoryRpc, folderRpc } from "./mindBrain.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
@@ -3545,6 +3546,7 @@ const layerWsRpc = (
         const acpRegistryRuntimeCoordinator =
           yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
         const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
+        const voiceCall = yield* VoiceCall.make(providerInstances.getInstance);
         const providerMaintenanceRunner =
           yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
         const providerAuth = yield* ProviderAuthService.ProviderAuthService;
@@ -4374,6 +4376,7 @@ const layerWsRpc = (
             providerAuth.complete(input, currentSessionId),
           [WS_METHODS.chatGptReconnectProfile]: (input) => providerAuth.reconnectProfile(input),
           [WS_METHODS.chatGptImportProfile]: (input) => providerAuth.importProfile(input),
+          [WS_METHODS.voiceCall]: voiceCall,
           [WS_METHODS.chatGptHandoffSubscribe]: (input) =>
             subscribeChatGptHandoff(input, currentSessionId),
           [WS_METHODS.providerAuthCancel]: (input) => providerAuth.cancel(input, currentSessionId),

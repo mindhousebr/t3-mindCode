@@ -1,4 +1,8 @@
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
+import { createVoiceCall, type CallTarget } from "@t3tools/client-runtime/voice-call";
+import { MobileVoiceMedia, voicePage } from "@t3tools/client-runtime/mobile-voice-media";
+import { connectionAtomRuntime } from "../../connection/runtime.ts";
+import { WebView } from "../../ui/WebView.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -170,7 +174,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip, CompactAttachments } from "./AttachmentStrip.tsx";
 import { confirmSecurePaste, storePastedKeys } from "./composerSecret.ts";
@@ -240,6 +244,124 @@ function triggerAt(
   if (selection === null || selection.start !== selection.end) return null;
   const trigger = continueComposerTrigger({ previous, text, cursor: selection.end });
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
+}
+
+function MobileCallControls({
+  target,
+  disabled,
+  children,
+  available,
+}: {
+  available: boolean;
+  target: CallTarget | null;
+  disabled: boolean;
+  children: React.ReactNode;
+}) {
+  const m = useMessages();
+  const [call] = useState(() => createVoiceCall(connectionAtomRuntime, appAtomRegistry));
+  const allowed = useAtomValue(
+    call.permissionAtom(available && target ? target.environmentId : null),
+  );
+  const state = useSyncExternalStore(call.subscribe, call.getSnapshot);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = allowed;
+    return () => {
+      mounted.current = false;
+      call.end();
+    };
+  }, [allowed, call]);
+  const error = state.phase === "idle" ? state.error : undefined;
+  useEffect(() => {
+    if (error)
+      void showAlert(
+        m(msg("Call Codex")),
+        error === "login"
+          ? m(msg("Sign in to Codex with ChatGPT to call."))
+          : error === "busy"
+            ? m(msg("This chat already has a call."))
+            : error === "microphone"
+              ? m(msg("Allow microphone access and try again."))
+              : error === "unsupported"
+                ? m(
+                    msg(
+                      "Use an existing Codex chat, a recent Codex CLI and a browser with WebRTC.",
+                    ),
+                  )
+                : m(
+                    msg(
+                      "Call failed. Check your connection and Codex voice access, then try again.",
+                    ),
+                  ),
+      );
+  }, [error, m]);
+  if (!allowed || !target) return children;
+  if (state.phase === "idle") {
+    const start = () => {
+      if (mounted.current)
+        call.start(
+          target,
+          new MobileVoiceMedia(() => getNativeVoice().requestMicrophonePermission()),
+        );
+    };
+    const confirm = () =>
+      void confirmAlert({
+        title: m(msg("Call Codex")),
+        message: m(
+          msg(
+            "ChatGPT receives live audio and recent messages. Spoken requests can change files using this chat's permissions and count toward your plan. Hanging up leaves submitted tasks running.",
+          ),
+        ),
+        confirmTitle: m(msg("Start call")),
+      }).then((ok) => {
+        if (ok) start();
+      });
+    return (
+      <>
+        {children}
+        <RoundButton
+          filled={false}
+          enabled={!disabled}
+          title={m(msg("Call Codex"))}
+          icon="headphones"
+          onPress={confirm}
+        />
+      </>
+    );
+  }
+  const media = state.media;
+  return (
+    <>
+      {media instanceof MobileVoiceMedia ? (
+        <WebView
+          source={voicePage}
+          mediaPlaybackRequiresUserAction={false}
+          layout={{ width: 1, height: 1 }}
+          javaScriptEnabled
+          allowedURLs={[voicePage.baseURL]}
+          onAttach={(_, run) => media.attach(run)}
+          onMessage={media.message}
+          onTerminate={media.fail}
+          onLoadError={media.fail}
+        />
+      ) : null}
+      {state.phase === "live" ? (
+        <RoundButton
+          filled={state.muted}
+          title={state.muted ? m(msg("Unmute microphone")) : m(msg("Mute microphone"))}
+          icon={state.muted ? "mic.slash" : "mic"}
+          onPress={call.toggleMute}
+        />
+      ) : null}
+      <RoundButton
+        filled
+        tone="danger"
+        title={m(msg("End call"))}
+        icon="xmark"
+        onPress={call.end}
+      />
+    </>
+  );
 }
 
 function RoundButton(props: {
@@ -1834,23 +1956,39 @@ export const Composer = memo(function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      {dictation.isAvailable || dictating ? (
-        <RoundButton
-          icon={phase === "recording" ? "stop.fill" : "mic"}
-          title={
-            dictationBusy
-              ? m(msg("Preparing voice input"))
-              : phase === "recording"
-                ? m(msg("Stop voice input"))
-                : m(msg("Start dictation"))
-          }
-          onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
-          filled={false}
-          large={usesLargeControls}
-          enabled={!dictation.sendQueued && (recording || editable)}
-          busy={dictationBusy}
-        />
-      ) : null}
+      <MobileCallControls
+        key={`${environmentId}:${props.threadRef.threadId}:${picks.selection?.instanceId}`}
+        target={
+          picks.selection
+            ? {
+                environmentId,
+                threadId: props.threadRef.threadId,
+                instanceId: picks.selection.instanceId,
+                source: "mobile",
+              }
+            : null
+        }
+        disabled={dictating || !editable || !connected}
+        available={props.run !== undefined && local.provider?.driver === "codex"}
+      >
+        {dictation.isAvailable || dictating ? (
+          <RoundButton
+            icon={phase === "recording" ? "stop.fill" : "mic"}
+            title={
+              dictationBusy
+                ? m(msg("Preparing voice input"))
+                : phase === "recording"
+                  ? m(msg("Stop voice input"))
+                  : m(msg("Start dictation"))
+            }
+            onPress={phase === "recording" ? dictation.stop : () => void startVoiceInput()}
+            filled={false}
+            large={usesLargeControls}
+            enabled={!dictation.sendQueued && (recording || editable)}
+            busy={dictationBusy}
+          />
+        ) : null}
+      </MobileCallControls>
       {dictating ? (
         <SendButton
           presentation={presentation}

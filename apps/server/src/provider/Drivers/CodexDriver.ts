@@ -46,6 +46,7 @@ import {
   shouldRefreshCodexProviderOnInterval,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
+import { openCodexVoiceCall } from "../CodexVoiceCall.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import {
   watchDirectoryEntry,
@@ -598,6 +599,22 @@ export const CodexDriver: ProviderDriver<
       enabled,
       snapshot,
       snapshotForCwd,
+      voiceCall: (input) => {
+        const changed = Deferred.await(login.changed).pipe(Effect.as("failed" as const));
+        return openCodexVoiceCall(
+          {
+            binaryPath: effectiveConfig.binaryPath,
+            homePath: effectiveConfig.homePath,
+            launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+            environment: processEnv,
+          },
+          input,
+        ).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.map((call) => ({ ...call, closed: Effect.raceFirst(call.closed, changed) })),
+        );
+      },
       consumeResetCredit,
       auth,
       invalidateCaches: codexHelper.invalidateAll,

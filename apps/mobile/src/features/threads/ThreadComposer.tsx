@@ -10,6 +10,11 @@ import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
+import { createVoiceCall, type CallTarget } from "@t3tools/client-runtime/voice-call";
+import { MobileVoiceMedia, voicePage } from "@t3tools/client-runtime/mobile-voice-media";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { WebView } from "react-native-webview";
+import { requestRecordingPermissionsAsync } from "expo-audio";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
@@ -39,6 +44,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  useSyncExternalStore,
   type RefObject,
 } from "react";
 import { Keyboard, Platform, View } from "react-native";
@@ -296,6 +302,114 @@ function SendActionButton(props: {
     >
       {button}
     </Menu>
+  );
+}
+
+function MobileCallControls({
+  target,
+  disabled,
+  children,
+  available,
+}: {
+  available: boolean;
+  target: CallTarget;
+  disabled: boolean;
+  children: React.ReactNode;
+}) {
+  const gt = useGT();
+  const [call] = useState(() => createVoiceCall(connectionAtomRuntime, appAtomRegistry));
+  const allowed = useAtomValue(call.permissionAtom(available ? target.environmentId : null));
+  const state = useSyncExternalStore(call.subscribe, call.getSnapshot);
+  const mounted = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Release the WebRTC peer when leaving the thread or losing access.
+  useEffect(() => {
+    mounted.current = allowed;
+    return () => {
+      mounted.current = false;
+      call.end();
+    };
+  }, [allowed, call]);
+  const error = state.phase === "idle" ? state.error : undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Present asynchronous peer failures in a native alert.
+  useEffect(() => {
+    if (error)
+      Dialog.alert(
+        gt`Call Codex`,
+        error === "login"
+          ? gt`Sign in to Codex with ChatGPT to call.`
+          : error === "busy"
+            ? gt`This chat already has a call.`
+            : error === "microphone"
+              ? gt`Allow microphone access and try again.`
+              : error === "unsupported"
+                ? gt`Use an existing Codex chat, a recent Codex CLI and a browser with WebRTC.`
+                : gt`Call failed. Check your connection and Codex voice access, then try again.`,
+      );
+  }, [error, gt]);
+  if (!allowed) return children;
+  if (state.phase === "idle") {
+    const start = () => {
+      if (mounted.current)
+        call.start(
+          target,
+          new MobileVoiceMedia(async () => (await requestRecordingPermissionsAsync()).granted),
+        );
+    };
+    const confirm = () =>
+      void Dialog.confirm({
+        title: gt`Call Codex`,
+        message: gt`ChatGPT receives live audio and recent messages. Spoken requests can change files using this chat's permissions and count toward your plan. Hanging up leaves submitted tasks running.`,
+        confirmText: gt`Start call`,
+        onConfirm: start,
+      });
+    return (
+      <>
+        {children}
+        <ComposerActionButton
+          disabled={disabled}
+          accessibilityLabel={gt`Call Codex`}
+          icon="headphones"
+          onPress={confirm}
+        />
+      </>
+    );
+  }
+  const media = state.media;
+  return (
+    <>
+      {media instanceof MobileVoiceMedia ? (
+        <WebView
+          source={voicePage}
+          mediaPlaybackRequiresUserAction={false}
+          containerStyle={{ width: 1, height: 1, flex: 0 }}
+          allowsInlineMediaPlayback
+          originWhitelist={["*"]}
+          onShouldStartLoadWithRequest={({ url }) =>
+            url === voicePage.baseURL || url === "about:blank"
+          }
+          ref={(view) => {
+            if (view) media.attach((source) => view.injectJavaScript(source));
+          }}
+          onMessage={(event) => media.message(event.nativeEvent.data)}
+          onError={media.fail}
+          onContentProcessDidTerminate={media.fail}
+          onRenderProcessGone={media.fail}
+        />
+      ) : null}
+      {state.phase === "live" ? (
+        <ComposerActionButton
+          accessibilityLabel={state.muted ? gt`Unmute microphone` : gt`Mute microphone`}
+          icon={state.muted ? "mic.slash" : "mic"}
+          onPress={call.toggleMute}
+        />
+      ) : null}
+      <ComposerActionButton
+        variant="danger"
+        accessibilityLabel={gt`End call`}
+        icon="xmark"
+        onPress={call.end}
+      />
+    </>
   );
 }
 
@@ -1355,17 +1469,29 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {compactControl}
                   {modelControl}
                 </Animated.View>
-                <ComposerDictationButton
-                  size={usesLargeControls ? "large" : "regular"}
-                  state={voiceInput.state}
-                  statusLabel={voicePresentation.statusLabel}
-                  rawAudio={acceptsAudio && rawAudioEnabled === true}
-                  isAvailable={voiceInput.isAvailable}
-                  disabled={isSubmissionLocked}
-                  onStart={startVoiceInput}
-                  onStop={voiceInput.stop}
-                  onCancel={voiceInput.cancel}
-                />
+                <MobileCallControls
+                  key={`${composerOwnerKey}:${currentModelSelection.instanceId}`}
+                  target={{
+                    environmentId: props.environmentId,
+                    threadId: props.selectedThread.id,
+                    instanceId: currentModelSelection.instanceId,
+                    source: "mobile",
+                  }}
+                  disabled={isSubmissionLocked || !props.canOperateThread}
+                  available={!props.isDraft && selectedProviderStatus?.driver === "codex"}
+                >
+                  <ComposerDictationButton
+                    size={usesLargeControls ? "large" : "regular"}
+                    state={voiceInput.state}
+                    statusLabel={voicePresentation.statusLabel}
+                    rawAudio={acceptsAudio && rawAudioEnabled === true}
+                    isAvailable={voiceInput.isAvailable}
+                    disabled={isSubmissionLocked}
+                    onStart={startVoiceInput}
+                    onStop={voiceInput.stop}
+                    onCancel={voiceInput.cancel}
+                  />
+                </MobileCallControls>
                 {showStopAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}

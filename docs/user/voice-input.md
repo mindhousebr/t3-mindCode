@@ -2,6 +2,14 @@
 
 Dictate into the composer, citation comments, diff/file annotations, PR comments, and desktop browser annotations. Transcripts land in your draft for review—nothing is sent to an agent until you submit.
 
+## Call Codex
+
+In an existing Codex CLI conversation, select **Call Codex** beside the microphone (the headphones on mobile), confirm **Start call**, and allow microphone access. Speak naturally and pause for a reply. Use **Mute microphone** for privacy and **End call** to disconnect. Leaving the conversation also ends the call.
+
+Calls require a Codex CLI signed in with ChatGPT, voice access on that account, and a device that supports WebRTC. Use HTTPS or localhost in a browser. Only one call can be active per thread. Calls use your plan allowance. An API key alone won't work.
+
+ChatGPT receives live audio and up to eight recent messages. The voice assistant can send requests directly to the current coding agent with the thread's permissions. Check the chat for submitted requests, progress, and approvals. Ending a call stops the microphone. To cancel work already submitted, use **Stop agent** separately.
+
 ## Send a recording
 
 Turn on **Settings → Voice → Raw audio** on this device to record a message for a model that accepts audio. Press **Send** while recording to stop and send in one step. To review the recording first, press **Stop**. You can remove it or keep typing. When you send, your text and recording go together in one message. The recording skips transcription and transcript cleanup. Once sent, it stays in the thread for playback.

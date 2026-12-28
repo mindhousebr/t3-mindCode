@@ -50,10 +50,44 @@ class GeneratorError extends Schema.TaggedError<GeneratorError>()("GeneratorErro
 
 // Codex leaves experimental requests out of its published schema.
 const ManualClientRequests: ReadonlyArray<MethodEntry> = [
+  { method: "thread/realtime/start", paramsType: "ThreadRealtimeStartParams" },
+  { method: "thread/realtime/stop", paramsType: "ThreadRealtimeStopParams" },
   { method: "thread/settings/update", paramsType: "ThreadSettingsUpdateParams" },
 ];
 
 const ManualSchemas: Record<string, Schema.Json> = {
+  ThreadRealtimeStartParams: {
+    type: "object",
+    properties: {
+      threadId: { type: "string" },
+      version: { type: "string", enum: ["v3"] },
+      outputModality: { type: "string", enum: ["audio"] },
+      transport: {
+        type: "object",
+        properties: { type: { type: "string", enum: ["webrtc"] }, sdp: { type: "string" } },
+        required: ["type", "sdp"],
+      },
+      initialItems: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            role: { type: "string", enum: ["assistant", "user"] },
+            text: { type: "string" },
+          },
+          required: ["role", "text"],
+        },
+      },
+    },
+    required: ["threadId", "version", "outputModality", "transport"],
+  },
+  ThreadRealtimeStartResponse: { type: "object" },
+  ThreadRealtimeStopParams: {
+    type: "object",
+    properties: { threadId: { type: "string" } },
+    required: ["threadId"],
+  },
+  ThreadRealtimeStopResponse: { type: "object" },
   ThreadSettingsUpdateParams: {
     type: "object",
     title: "ThreadSettingsUpdateParams",

@@ -714,6 +714,7 @@ const codexProcessEnvironment = Effect.fn("codexProcessEnvironment")(function* (
 });
 
 export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(function* (input: {
+  readonly chatGptOnly?: boolean;
   readonly binaryPath: string;
   readonly homePath?: string | undefined;
   readonly launchArgs?: string | undefined;
@@ -725,18 +726,23 @@ export const withCodexAppServerClient = Effect.fn("withCodexAppServerClient")(fu
     try: () => import("effect-codex-app-server/client"),
     catch: (cause) => new CodexErrors.CodexAppServerSpawnError({ cause }),
   });
-  const environment = yield* codexProcessEnvironment(input);
-  const spawnCommand = yield* resolveSpawnCommand(
-    input.binaryPath,
-    yield* resolveCodexAppServerArgs(input),
-    { env: environment, extendEnv: true },
-  );
+  const environment: NodeJS.ProcessEnv = yield* codexProcessEnvironment(input);
+  const args = yield* resolveCodexAppServerArgs(input);
+  if (input.chatGptOnly) {
+    delete environment.OPENAI_API_KEY;
+    delete environment.CODEX_API_KEY;
+    args.push("--forced-login-method", "chatgpt");
+  }
+  const spawnCommand = yield* resolveSpawnCommand(input.binaryPath, args, {
+    env: environment,
+    extendEnv: !input.chatGptOnly,
+  });
   const child = yield* spawner
     .spawn(
       ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         cwd: input.cwd,
         env: environment,
-        extendEnv: true,
+        extendEnv: !input.chatGptOnly,
         forceKillAfter: CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER,
         shell: spawnCommand.shell,
       }),

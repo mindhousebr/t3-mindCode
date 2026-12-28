@@ -365,6 +365,7 @@ import {
   usePendingKeys,
 } from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
+import { useComposerCall, VoiceCallControls } from "./VoiceCallControls";
 import { AddSecretDialog } from "./AddSecretDialog";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -2380,7 +2381,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const readComposerSnapshotStable = useStableCallback(readComposerSnapshot);
 
+  const composerCall = useComposerCall();
   const dictationDisabled =
+    composerCall.state.phase !== "idle" ||
     !canOperateThread ||
     environmentUnavailable !== null ||
     projectSelectionRequired ||
@@ -5608,7 +5611,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechControls}
+                    {selectedProvider === "codex" &&
+                    multipleModelSelections === null &&
+                    routeKind !== "draft" &&
+                    activeThreadId &&
+                    selectedProviderEntry ? (
+                      <VoiceCallControls
+                        key={`${environmentId}:${activeThreadId}:${selectedProviderEntry.instanceId}`}
+                        session={composerCall}
+                        target={{
+                          environmentId,
+                          threadId: activeThreadId,
+                          instanceId: selectedProviderEntry.instanceId,
+                          source: "web",
+                        }}
+                        disabled={
+                          dictationDisabled || voiceInputActive || speechInput.busyElsewhere
+                        }
+                      />
+                    ) : null}
+                    {composerCall.state.phase === "idle" ? speechControls : null}
                     <VoiceInputSetup
                       environmentId={speechInput.transcriptionEnvironmentId}
                       open={speechInput.setup.open}

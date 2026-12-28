@@ -8,6 +8,8 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -131,6 +133,19 @@ private constructor(
       allowContentAccess = false
     }
     webView.addJavascriptInterface(Bridge(), "ReactNativeWebView")
+    webView.webChromeClient = object : WebChromeClient() {
+      override fun onPermissionRequest(request: PermissionRequest) {
+        val origin = "https://voice.mindcode.invalid/"
+        if (source?.html != null && source?.baseURL == origin &&
+          request.origin.toString() == origin &&
+          request.resources.singleOrNull() == PermissionRequest.RESOURCE_AUDIO_CAPTURE
+        ) {
+          request.grant(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))
+        } else {
+          request.deny()
+        }
+      }
+    }
     webView.webViewClient = object : WebViewClient() {
       override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
         val target = request.url?.toString() ?: return false

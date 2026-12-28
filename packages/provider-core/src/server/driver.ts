@@ -45,6 +45,12 @@ export type ProviderWorkspaceSnapshot = ServerProvider &
     readonly workspaceModelsPending?: boolean;
   };
 
+export interface ProviderVoiceCall {
+  readonly offer: string;
+  readonly history: ReadonlyArray<{ readonly role: "assistant" | "user"; readonly text: string }>;
+  readonly send: (requestId: string, message: string) => Effect.Effect<string>;
+}
+
 export interface ProviderInstance {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
@@ -79,6 +85,13 @@ export interface ProviderInstance {
   readonly consumeResetCredit?: (
     creditId: string | undefined,
   ) => Effect.Effect<ProviderConsumeResetCreditOutcome, ProviderDriverError>;
+  readonly voiceCall?: (
+    input: ProviderVoiceCall,
+  ) => Effect.Effect<
+    { readonly sdp: string; readonly closed: Effect.Effect<"closed" | "failed"> },
+    "login" | "unsupported" | "failed",
+    Scope.Scope
+  >;
   readonly orchestrationAdapter: ProviderAdapter.ProviderAdapter["Service"];
   readonly textGeneration: ProviderTextGeneration;
   /** Its text generation can investigate a checkout read-only, which review guides need. */

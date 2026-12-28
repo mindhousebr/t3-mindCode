@@ -11759,6 +11759,49 @@ export const ServerRequest = Schema.suspend(() =>
   }),
 );
 
+export type ThreadRealtimeStartParams = {
+  readonly threadId: string;
+  readonly version: "v3";
+  readonly outputModality: "audio";
+  readonly transport: { readonly type: "webrtc"; readonly sdp: string };
+  readonly initialItems?: globalThis.ReadonlyArray<{
+    readonly role: "assistant" | "user";
+    readonly text: string;
+  }>;
+};
+export const ThreadRealtimeStartParams = Schema.suspend(() =>
+  Schema.Struct({
+    threadId: Schema.String,
+    version: Schema.Literal("v3"),
+    outputModality: Schema.Literal("audio"),
+    transport: Schema.Struct({ type: Schema.Literal("webrtc"), sdp: Schema.String }),
+    initialItems: Schema.optionalKey(
+      Schema.Array(
+        Schema.Struct({ role: Schema.Literals(["assistant", "user"]), text: Schema.String }),
+      ),
+    ),
+  }).annotate({ identifier: "ThreadRealtimeStartParams" }),
+);
+
+export type ThreadRealtimeStartResponse = { readonly [x: string]: Schema.Json };
+export const ThreadRealtimeStartResponse = Schema.suspend(() =>
+  Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate({
+    identifier: "ThreadRealtimeStartResponse",
+  }),
+);
+
+export type ThreadRealtimeStopParams = { readonly threadId: string };
+export const ThreadRealtimeStopParams = Schema.suspend(() =>
+  Schema.Struct({ threadId: Schema.String }).annotate({ identifier: "ThreadRealtimeStopParams" }),
+);
+
+export type ThreadRealtimeStopResponse = { readonly [x: string]: Schema.Json };
+export const ThreadRealtimeStopResponse = Schema.suspend(() =>
+  Schema.Record(Schema.String, Schema.Json.annotate({ expected: "JSON value" })).annotate({
+    identifier: "ThreadRealtimeStopResponse",
+  }),
+);
+
 export type ThreadSettingsUpdateParams = {
   readonly threadId: string;
   readonly serviceTier?: string | null;
