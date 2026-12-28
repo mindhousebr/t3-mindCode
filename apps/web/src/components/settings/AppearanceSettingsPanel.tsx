@@ -41,38 +41,21 @@ import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
-  artwork: msg("Artwork"),
+  artwork: msg("None"),
   "nightly-artwork": msg("Nightly artwork"),
   "dev-artwork": msg("Dev artwork"),
   pill: msg("Version pill"),
   none: msg("None"),
 };
 
-// The default "artwork" follows the running channel, so it is labeled as that channel's art,
-// or as "None" on Latest. The other channel's art is offered as a fixed choice.
 function environmentIdentificationOptions(
   stageVariant: SidebarStageBackdropVariant | null,
 ): ReadonlyArray<readonly [EnvironmentIdentificationMode, string]> {
-  if (stageVariant === "dev") {
-    return [
-      ["artwork", msg("Dev artwork")],
-      ["nightly-artwork", msg("Nightly artwork")],
-      ["pill", msg("Version pill")],
-      ["none", msg("None")],
-    ];
-  }
-  if (stageVariant === "nightly") {
-    return [
-      ["artwork", msg("Nightly artwork")],
-      ["dev-artwork", msg("Dev artwork")],
-      ["pill", msg("Version pill")],
-      ["none", msg("None")],
-    ];
-  }
   return [
-    ["artwork", msg("None")],
+    ["none", msg("None")],
     ["nightly-artwork", msg("Nightly artwork")],
     ["dev-artwork", msg("Dev artwork")],
+    ...(stageVariant ? ([["pill", msg("Version pill")]] as const) : []),
   ];
 }
 
@@ -114,20 +97,22 @@ export function AppearanceSettingsPanel() {
   const updateSettings = useUpdateScopedSettings();
   const environmentStageLabel = useEnvironmentStageLabel();
   const environmentStageVariant = resolveSidebarStageBackdropVariant(environmentStageLabel);
+  const environmentIdentificationMode =
+    settings.environmentIdentificationMode === "artwork"
+      ? "none"
+      : settings.environmentIdentificationMode;
   const environmentIdentificationOptionList =
     environmentIdentificationOptions(environmentStageVariant);
   const environmentIdentificationLabel = m(
     environmentIdentificationOptionList.find(
-      ([value]) => value === settings.environmentIdentificationMode,
-    )?.[1] ?? ENVIRONMENT_IDENTIFICATION_LABELS[settings.environmentIdentificationMode],
+      ([value]) => value === environmentIdentificationMode,
+    )?.[1] ?? ENVIRONMENT_IDENTIFICATION_LABELS[environmentIdentificationMode],
   );
   const effectiveEnvironmentIdentificationMode = useEnvironmentIdentificationMode();
   const themeHidesEnvironmentArtwork =
     effectiveEnvironmentIdentificationMode === "pill" &&
-    resolveSidebarStageBackdropVariant(
-      environmentStageLabel,
-      settings.environmentIdentificationMode,
-    ) !== null;
+    resolveSidebarStageBackdropVariant(environmentStageLabel, environmentIdentificationMode) !==
+      null;
   const environmentIdentificationDescription = themeHidesEnvironmentArtwork
     ? environmentStageVariant
       ? gt`Only built-in themes show artwork, so this theme shows the version pill.`
@@ -487,7 +472,7 @@ export function AppearanceSettingsPanel() {
             {...searchableSetting("environment-identification")}
             description={environmentIdentificationDescription}
             resetAction={
-              settings.environmentIdentificationMode !== DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
+              environmentIdentificationMode !== DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
                 <SettingResetButton
                   ariaLabel={gt`Reset environment identification to default`}
                   onClick={() =>
@@ -500,7 +485,7 @@ export function AppearanceSettingsPanel() {
             }
             control={
               <Select
-                value={settings.environmentIdentificationMode}
+                value={environmentIdentificationMode}
                 onValueChange={(value) => {
                   const option = environmentIdentificationOptionList.find(
                     ([optionValue]) => optionValue === value,

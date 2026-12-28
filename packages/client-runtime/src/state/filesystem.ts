@@ -299,6 +299,22 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       tag: WS_METHODS.workspaceScanFolders,
       staleTimeMs: 0,
     }),
+    mindTree: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:mind:tree",
+      tag: WS_METHODS.mindTree,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    mindRead: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:mind:read",
+      tag: WS_METHODS.mindRead,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    mindWrite: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:mind:write",
+      tag: WS_METHODS.mindWrite,
+    }),
     /** A project's tracked folders with what is on disk now: a repository, plain files, or gone. */
     listFolders: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:workspace:list-folders",

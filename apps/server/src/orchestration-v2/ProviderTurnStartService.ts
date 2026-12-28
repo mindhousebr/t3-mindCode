@@ -50,6 +50,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import { memoryContext } from "../mindBrain.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -502,6 +503,7 @@ export const layer: Layer.Layer<
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const path = yield* Path.Path;
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const mindConfig = yield* Effect.serviceOption(ServerConfig.ServerConfig);
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     // Optional so the orchestration core keeps running without the provider registry in tests.
     const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
@@ -2232,7 +2234,35 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
+      // Only attach reviewed, current data on ordinary turns in the registered checkout.
+      // Commands, recovery and detached worktrees must never inherit a different scope.
+      const mindContext =
+        Option.isSome(mindConfig) &&
+        !manualResume &&
+        !slashCommand &&
+        !goalCommand &&
+        !isProviderCommand(providerMessage) &&
+        !projection.thread.worktreePath &&
+        !projection.thread.delegatedFrom &&
+        !projection.thread.lineage.parentThreadId
+          ? yield* projects.get(projection.thread.projectId).pipe(
+              Effect.flatMap((row) =>
+                Option.isSome(row) && !row.value.archivedAt
+                  ? Effect.tryPromise(() =>
+                      memoryContext(
+                        mindConfig.value.stateDir,
+                        row.value,
+                        resolvedRuntimePolicy.cwd ?? row.value.workspaceRoot,
+                        promptText,
+                      ),
+                    )
+                  : Effect.succeed(""),
+              ),
+              Effect.catch(() => Effect.succeed("")),
+            )
+          : "";
       const turnContext = [
+        mindContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE

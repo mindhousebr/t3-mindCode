@@ -109,13 +109,26 @@ const ProjectListTool = Tool.make("t3_project_list", {
   .annotate(Tool.Destructive, false);
 const ProjectReadTool = Tool.make("t3_project_read", {
   ...shared,
-  description: "Read one project: workspace and saved scripts.",
+  success: Schema.Struct({ ...Project.fields, mindBrain: Schema.optionalKey(Schema.String) }),
+  dependencies: [...shared.dependencies, ServerConfig.ServerConfig],
+  description:
+    "Read a project and saved scripts. An active project's own thread also sees its enabled, reviewed Mind Brain references.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
   }),
 })
   .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+const MindProposeTool = Tool.make("t3_mind_propose", {
+  ...shared,
+  dependencies: [...shared.dependencies, ServerConfig.ServerConfig],
+  success: Schema.Struct({ pending: Schema.Boolean }),
+  description:
+    "Offer a private Mind Brain summary for human review for this thread's own project. Only when the user requests a memory diagnosis. Include verified relative paths and no secrets or personal data. Cannot activate or share.",
+  parameters: Schema.Struct({ note: Schema.String.check(Schema.isMaxLength(9600)) }),
+})
+  .annotate(Tool.Readonly, false)
   .annotate(Tool.Destructive, false);
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
@@ -297,6 +310,7 @@ export const ProjectToolkit = Toolkit.make(
   ThreadImportTool,
   ProjectListTool,
   ProjectReadTool,
+  MindProposeTool,
   ProjectCreateTool,
   ProjectUpdateTool,
   ProjectDeleteTool,

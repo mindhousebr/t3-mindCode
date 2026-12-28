@@ -405,7 +405,8 @@ function resolveEnvironmentIdentificationMode(input: {
   paletteThemeActive?: boolean;
   paletteThemeAllowsArtwork?: boolean;
 }): EnvironmentIdentificationMode {
-  if (!input.settingsHydrated) return "none";
+  // "artwork" is the old default, still saved by existing clients. It now means no artwork.
+  if (!input.settingsHydrated || input.mode === "artwork") return "none";
   const isArtwork = input.mode !== "pill" && input.mode !== "none";
   return input.paletteThemeActive && !input.paletteThemeAllowsArtwork && isArtwork
     ? "pill"

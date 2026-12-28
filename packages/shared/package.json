@@ -74,6 +74,7 @@
     "./graphemes": "./src/graphemes.ts",
     "./String": "./src/String.ts",
     "./projectScripts": "./src/projectScripts.ts",
+    "./mindBrain": "./src/mindBrain.ts",
     "./projectSettings": "./src/projectSettings.ts",
     "./repositoryProjects": "./src/repositoryProjects.ts",
     "./listedModels": "./src/listedModels.ts",

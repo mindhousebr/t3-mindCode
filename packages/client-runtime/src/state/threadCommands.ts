@@ -5,7 +5,10 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2ShellSnapshot,
+} from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -412,6 +415,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       (input) => input.threadId,
     ),
     // Outside the thread's queue: finishing can wait on the agent, and messages must not.
+    startAnalyst: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:commands:thread:start-analyst",
+      tag: ORCHESTRATION_V2_WS_METHODS.launchThread,
+    }),
     mcpSignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:commands:thread:mcp-sign-in-start",
       tag: WS_METHODS.providerMcpSignInStart,

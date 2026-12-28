@@ -116,6 +116,14 @@ import {
   FilesystemBrowseError,
 } from "./filesystem.ts";
 import {
+  MindTree,
+  MindFolders,
+  MindError,
+  MindRead,
+  MindWrite,
+  MindSnapshot,
+} from "./mindBrain.ts";
+import {
   WorkspaceFoldersError,
   TaskFolder,
   TaskFolderError,
@@ -560,6 +568,9 @@ export const WS_METHODS = {
   shellOpenInEditor: "shell.openInEditor",
 
   filesystemBrowse: "filesystem.browse",
+  mindTree: "mind.tree",
+  mindRead: "mind.read",
+  mindWrite: "mind.write",
   workspaceListFolders: "workspace.listFolders",
   workspaceScanFolders: "workspace.scanFolders",
   workspaceTaskFolder: "workspace.taskFolder",
@@ -1936,6 +1947,22 @@ const WsFilesystemBrowseRpc = Rpc.make(WS_METHODS.filesystemBrowse, {
   error: Schema.Union([FilesystemBrowseError, EnvironmentAuthorizationError]),
 });
 
+const WsMindTreeRpc = Rpc.make(WS_METHODS.mindTree, {
+  payload: MindTree,
+  success: MindFolders,
+  error: Schema.Union([MindError, EnvironmentAuthorizationError]),
+});
+const WsMindReadRpc = Rpc.make(WS_METHODS.mindRead, {
+  payload: MindRead,
+  success: MindSnapshot,
+  error: Schema.Union([MindError, EnvironmentAuthorizationError]),
+});
+const WsMindWriteRpc = Rpc.make(WS_METHODS.mindWrite, {
+  payload: MindWrite,
+  success: MindSnapshot,
+  error: Schema.Union([MindError, EnvironmentAuthorizationError]),
+});
+
 const WsWorkspaceListFoldersRpc = Rpc.make(WS_METHODS.workspaceListFolders, {
   payload: WorkspaceListFoldersInput,
   success: WorkspaceListFoldersResult,
@@ -2995,6 +3022,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
   WsFilesystemBrowseRpc,
+  WsMindTreeRpc,
+  WsMindReadRpc,
+  WsMindWriteRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,
   WsWorkspaceTaskFolderRpc,

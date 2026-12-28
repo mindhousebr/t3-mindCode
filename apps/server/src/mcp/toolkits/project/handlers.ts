@@ -35,6 +35,8 @@ import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.t
 import * as Repositories from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
+import * as ServerConfig from "../../../config.ts";
+import { memoryContext, propose } from "../../../mindBrain.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -865,7 +867,54 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           code: "invalid_request",
           message: "The project was not found.",
         });
-      return (yield* withSavedProjectSettings)(result.value);
+      const project = (yield* withSavedProjectSettings)(result.value);
+      const { caller } = yield* loadCaller();
+      if (
+        !caller ||
+        caller.projectId !== project.id ||
+        caller.worktreePath ||
+        caller.delegatedFrom ||
+        caller.lineage.parentThreadId ||
+        project.archivedAt ||
+        project.deletedAt
+      )
+        return project;
+      const config = yield* ServerConfig.ServerConfig;
+      const mindBrain = yield* Effect.tryPromise(() =>
+        memoryContext(
+          config.stateDir,
+          { ...project, projectId: project.id },
+          project.workspaceRoot,
+          "details",
+          true,
+        ),
+      ).pipe(Effect.catch(() => Effect.succeed("")));
+      return mindBrain ? { ...project, mindBrain } : project;
+    }),
+  ),
+  t3_mind_propose: McpToolAccess.writesEnvironment(({ note }, check) =>
+    Effect.gen(function* () {
+      const { caller } = yield* check;
+      if (!caller || caller.worktreePath || caller.delegatedFrom || caller.lineage.parentThreadId)
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Only a primary local project thread can submit a suggestion.",
+        });
+      const service = yield* Project.ProjectService;
+      const project = yield* service.getById(caller.projectId).pipe(Effect.mapError(unavailable));
+      if (Option.isNone(project) || project.value.deletedAt || project.value.archivedAt)
+        return yield* unavailable();
+      const config = yield* ServerConfig.ServerConfig;
+      yield* Effect.tryPromise({
+        try: () =>
+          propose(config.stateDir, { ...project.value, projectId: caller.projectId }, note),
+        catch: () =>
+          new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Check the summary and review any existing pending suggestion first.",
+          }),
+      });
+      return { pending: true };
     }),
   ),
   t3_project_create: McpToolAccess.writesEnvironment(
