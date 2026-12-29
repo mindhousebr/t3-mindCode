@@ -784,7 +784,7 @@ const executar = ({ issue, pasta, rodada, estado, passo, commit }: typeof Acao.T
   });
 
 /** O passo que o cartão pede agora, visto pelo próprio cartão e não pela listagem do quadro. */
-const avancar = (dados: Pick<typeof Acao.Type, "issue" | "pasta" | "rodada" | "estado">) =>
+const avancar = (dados: typeof Acompanhada.Type & Pick<typeof Acao.Type, "estado">) =>
   Effect.gen(function* () {
     const config = yield* configuracao;
     const projeto = yield* projetoDe(config, dados.pasta);
@@ -793,7 +793,12 @@ const avancar = (dados: Pick<typeof Acao.Type, "issue" | "pasta" | "rodada" | "e
     const { coluna } = yield* lerCartao(dados.issue);
     const issue = { ...dados.issue, state: { ...dados.issue.state, name: coluna } };
     const { situacao, commit } = yield* situacaoDe(config, projeto, issue, registro);
-    const passo = proximoPasso(registro.estado as Estado, situacao, config);
+    // Quem chama acabou de ver a publicação pronta, e uma leitura atrasada não pode desmentir.
+    const passo = proximoPasso(
+      registro.estado as Estado,
+      { ...situacao, [dados.ambiente]: true },
+      config,
+    );
     if (passo !== "chamar-qa" && passo !== "validar-producao") return;
     yield* executar({ ...dados, issue, passo, ...(commit === undefined ? {} : { commit }) });
   });
@@ -877,7 +882,7 @@ const publicacao: import("../apps/server/src/workflows/workflow.ts").WorkflowDef
           step.try(
             `avancar-${vez}`,
             { returns: Schema.Void },
-            avancar({ issue, pasta, rodada, estado }),
+            avancar({ issue, pasta, rodada, ambiente, estado }),
           ),
         );
         return;

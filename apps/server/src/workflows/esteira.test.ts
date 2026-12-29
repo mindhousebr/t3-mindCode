@@ -86,7 +86,8 @@ beforeAll(async () => {
              { head_sha: "h1", event: "pull_request", conclusion: "success" },
              ...(github.publicando ? [{ head_sha: sha, event: "push", conclusion: null }] : []),
              { head_sha: sha, event: "push", conclusion: "failure", html_url: "https://github.com/me/app/actions/runs/7" },
-             ...(github.publicados.includes(sha) ? [{ head_sha: sha, event: "push", conclusion: "success" }] : []),
+             // O filtro por situação do GitHub demora a mostrar uma publicação que acabou de terminar.
+             ...(github.publicados.includes(sha) && !pedido.includes("status=") ? [{ head_sha: sha, event: "push", conclusion: "success" }] : []),
            ] }
        : pedido.endsWith("...main") ? { status: enviado ? "ahead" : "diverged" }
        : { status: "ahead" }));`,

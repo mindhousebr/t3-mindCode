@@ -54,34 +54,6 @@ export const contem = async (
   return status === "ahead" || status === "identical";
 };
 
-/**
- * Se a última publicação que deu certo contém o commit. Levar homologação para produção com
- * squash troca os commits, e então a resposta fica sendo não.
- */
-export const publicado = async (
-  comando: ReadonlyArray<string>,
-  projeto: Pick<Projeto, "repo">,
-  commit: string,
-  publicacao: Publicacao,
-): Promise<boolean> => {
-  const busca = new URLSearchParams({
-    branch: publicacao.branch,
-    status: "success",
-    per_page: "30",
-  });
-  const { workflow_runs: execucoes } = await gh(comando, [
-    "api",
-    `repos/${projeto.repo}/actions/workflows/${encodeURIComponent(publicacao.workflow)}/runs?${busca}`,
-  ]);
-  // Uma execução verde de pull request, com a mesma branch, só testou: não publicou.
-  const publicada = execucoes?.find(
-    (execucao: { event: string; conclusion: string }) =>
-      execucao.conclusion === "success" && ["push", "workflow_dispatch"].includes(execucao.event),
-  )?.head_sha;
-  if (typeof publicada !== "string") return false;
-  return contem(comando, projeto, publicada, commit);
-};
-
 /** Se a última publicação do ambiente, com o commit, terminou sem dar certo. */
 export const publicacaoFalhou = async (
   comando: ReadonlyArray<string>,
@@ -142,6 +114,19 @@ export const andamentoDaPublicacao = async (
     url: ultima.html_url ?? null,
   };
 };
+
+/**
+ * Se a última publicação que deu certo contém o commit. Levar homologação para produção com
+ * squash troca os commits, e então a resposta fica sendo não. Lê a mesma lista de quem acompanha:
+ * filtrar por situação no GitHub mostra com atraso o que acabou de terminar.
+ */
+export const publicado = async (
+  comando: ReadonlyArray<string>,
+  projeto: Pick<Projeto, "repo">,
+  commit: string,
+  publicacao: Publicacao,
+): Promise<boolean> =>
+  (await andamentoDaPublicacao(comando, projeto, commit, publicacao)).estado === "publicada";
 
 /** Leva o commit, com tudo que veio antes dele, para a branch de produção. */
 export const enviarParaProducao = async (
