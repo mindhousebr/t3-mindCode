@@ -94,6 +94,7 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "@t3tools/desktop",
   "@t3tools/evals",
   "@t3tools/issue-tracker-jira",
+  "@t3tools/issue-tracker-kanban",
   "@t3tools/issue-tracker-linear",
   "@t3tools/marketing",
   "@t3tools/mobile",

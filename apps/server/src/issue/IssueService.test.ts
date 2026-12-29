@@ -746,6 +746,18 @@ describe("IssueService with a standalone tracker", () => {
           "ops" as ProjectId,
         ),
       ).toMatchObject({ projectId: "eng", writable: true });
+
+      // A tracker whose links carry an id answers with the key that lists and stored links use.
+      const linkedById = yield* twoAccounts({
+        getIssue: () =>
+          Effect.succeed({
+            ...issue("ENG-7"),
+            url: "https://linear.app/acme/issue/ENG-1/canonical-title",
+          }),
+      });
+      expect(
+        yield* linkedById.resolveUrl("https://linear.app/acme/issue/ENG-1/old-title"),
+      ).toMatchObject({ key: "ENG-7", issue: { key: "ENG-7" } });
     }).pipe(Effect.scoped),
   );
 

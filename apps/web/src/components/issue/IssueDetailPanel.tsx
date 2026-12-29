@@ -1,5 +1,9 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
+import {
+  issueEventSentence,
+  issueScopeLabel,
+  issueWriteAccess,
+} from "@t3tools/client-runtime/issue-presentation";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { workflowRunsAboutIssue } from "@t3tools/client-runtime/workflows";
 import {
@@ -730,7 +734,7 @@ export function IssueDetailPanel({
         <div className="px-4 pb-1">
           <PullRequestDetailTitleRow className="h-7 gap-1 text-sm sm:text-xs">
             <span className="min-w-0 truncate font-medium text-muted-foreground">
-              {detail.scope}
+              {issueScopeLabel(detail)}
             </span>
             <InlineButton
               className={cn("shrink-0 font-medium", currentState.toneClassName)}

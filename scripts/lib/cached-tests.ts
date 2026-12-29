@@ -86,6 +86,7 @@ const rootConfigTestPackages = new Set([
   "packages/effect-acp",
   "packages/effect-codex-app-server",
   "packages/issue-tracker-jira",
+  "packages/issue-tracker-kanban",
   "packages/issue-tracker-linear",
   "packages/provider-acp",
   "packages/provider-acp-registry",

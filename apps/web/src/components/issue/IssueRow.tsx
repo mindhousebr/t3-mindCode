@@ -1,4 +1,5 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { MessageSquareIcon } from "lucide-react";
 import { memo } from "react";
@@ -110,7 +111,7 @@ function IssueRowImpl({
                   <span className="sr-only">{tracker.providerName}</span>
                 </span>
               ) : null}
-              {showScope ? <span className="truncate">{entry.scope}</span> : null}
+              {showScope ? <span className="truncate">{issueScopeLabel(entry)}</span> : null}
               {environmentLabel ? (
                 <span dir="auto" className="truncate">
                   {environmentLabel}

@@ -1,6 +1,6 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueEventSentence } from "@t3tools/client-runtime/issue-presentation";
+import { issueEventSentence, issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
@@ -530,6 +530,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
   const detail = detailQuery.data;
   const issue: IssueSummary | null = detail ?? params.initialSummary ?? null;
+  const scopeLabel = issueScopeLabel(issue ?? params);
   const access = useIssueAccess(params, detail);
 
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
@@ -609,7 +610,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
       <View className="flex-1 bg-screen">
         <AppBar
           title={issue?.displayKey ?? params.issueKey}
-          subtitle={connected ? params.scope : gt`${{ scope: params.scope }} · Offline`}
+          subtitle={connected ? scopeLabel : gt`${{ scope: scopeLabel }} · Offline`}
           onBack={layout.usesSplitView ? undefined : returnToList}
           menus={[
             {

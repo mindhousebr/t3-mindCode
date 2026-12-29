@@ -2,7 +2,12 @@ import type { IssueDetail, IssueEvent, ThreadIssueLink } from "@t3tools/contract
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-type IssueKeyFields = Pick<IssueDetail, "scope" | "displayKey">;
+type IssueScopeFields = Pick<IssueDetail, "scope" | "scopeName">;
+type IssueKeyFields = IssueScopeFields & Pick<IssueDetail, "displayKey">;
+
+export function issueScopeLabel({ scope, scopeName }: IssueScopeFields) {
+  return scopeName ?? scope;
+}
 
 /** A team key already includes its scope, while an issue number needs its repository. */
 export function issueKeyIncludesScope({ scope, displayKey }: IssueKeyFields) {
@@ -10,7 +15,9 @@ export function issueKeyIncludesScope({ scope, displayKey }: IssueKeyFields) {
 }
 
 export function issueDisplayKey(issue: IssueKeyFields) {
-  return issueKeyIncludesScope(issue) ? issue.displayKey : `${issue.scope} ${issue.displayKey}`;
+  return issueKeyIncludesScope(issue)
+    ? issue.displayKey
+    : `${issueScopeLabel(issue)} ${issue.displayKey}`;
 }
 
 /** iOS fits a choice on one line, so the repository shows only when the issues are from several. */

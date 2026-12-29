@@ -119,6 +119,8 @@ export const IssueSummary = Schema.Struct({
   tracker: IssueTrackerKind,
   host: TrimmedNonEmptyString,
   scope: TrimmedNonEmptyString,
+  /** What people call the scope, from a tracker whose scope is an opaque id. */
+  scopeName: Schema.optional(TrimmedNonEmptyString),
   key: TrimmedNonEmptyString,
   /** How the tracker writes the key for people: `#123` on a git host, `ENG-123` on Linear. */
   displayKey: TrimmedNonEmptyString,

@@ -11,6 +11,7 @@ import github from "./github.svg";
 import gitlab from "./gitlab.svg";
 import tanstacksource from "./tanstack-source.svg";
 import trackerjira from "./tracker-jira.svg";
+import trackerkanban from "./tracker-kanban.svg";
 import trackerlinear from "./tracker-linear.svg";
 
 /** Host kinds, and `tracker-<kind>` for issue trackers. A tinted mark is drawn as a mask. */
@@ -25,5 +26,6 @@ export const sourceControlMarks: Record<string, { image: ImageLoader; tinted: bo
   gitlab: { image: gitlab, tinted: false },
   "tanstack-source": { image: tanstacksource, tinted: true },
   "tracker-jira": { image: trackerjira, tinted: true },
+  "tracker-kanban": { image: trackerkanban, tinted: true },
   "tracker-linear": { image: trackerlinear, tinted: true },
 };
