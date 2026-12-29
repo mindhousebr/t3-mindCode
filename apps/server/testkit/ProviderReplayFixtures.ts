@@ -25,7 +25,10 @@ import {
   runOrchestratorV2ProviderReplayScenario,
   type OrchestratorV2ProviderReplayHarness,
 } from "./ProviderReplayHarness.ts";
-import { materializeReplayTranscriptRuntimeInstructions } from "./ReplayRuntimeInstructions.ts";
+import {
+  materializePlannerPrompt,
+  materializeReplayTranscriptRuntimeInstructions,
+} from "./ReplayRuntimeInstructions.ts";
 
 // Each driver's fixtures run from its own <Provider>ReplayFixtures.integration.test.ts,
 // so a focused run loads one adapter. A fixture for a driver missing here would
@@ -121,24 +124,28 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
   WorkspaceError,
 >(input: ReplayFixtureRun<Transcript, Error, WorkspaceError>) {
   const recordedTranscript = yield* readReplayFixtureTranscript(input.driver.transcriptFile);
-  const rawTranscript = input.transformTranscript?.(recordedTranscript) ?? recordedTranscript;
-  const replayTranscript = materializeReplayTranscriptRuntimeInstructions(
-    transcriptEntriesThroughLabel(rawTranscript, input.driver.transcriptEntriesThroughLabel),
-    { driver: input.driver.driver, model: input.driver.modelSelection.model },
-  );
   const fixtureInput = input.buildInput();
-  const workspace = yield* checkpointWorkspace(input.fixtureName, fixtureInput.workspaceFiles);
-  const transcript = yield* input.harness.decodeTranscript(
-    input.materializeWorkspace === undefined
-      ? replayTranscript
-      : yield* input.materializeWorkspace(replayTranscript, workspace),
-  );
   const materialized = yield* materializeFixtureInput({
     scenario: input.fixtureName,
     fixtureInput,
     driver: input.driver.driver,
     modelSelection: input.driver.modelSelection,
   }).pipe(Effect.provide(IdAllocator.layer), provideDeterministicTestRuntime);
+  const rawTranscript = materializePlannerPrompt(
+    input.transformTranscript?.(recordedTranscript) ?? recordedTranscript,
+    input.driver.driver,
+    materialized.commands,
+  );
+  const replayTranscript = materializeReplayTranscriptRuntimeInstructions(
+    transcriptEntriesThroughLabel(rawTranscript, input.driver.transcriptEntriesThroughLabel),
+    { driver: input.driver.driver, model: input.driver.modelSelection.model },
+  );
+  const workspace = yield* checkpointWorkspace(input.fixtureName, fixtureInput.workspaceFiles);
+  const transcript = yield* input.harness.decodeTranscript(
+    input.materializeWorkspace === undefined
+      ? replayTranscript
+      : yield* input.materializeWorkspace(replayTranscript, workspace),
+  );
   const scenario = {
     name: `${input.fixtureName}/${input.driver.driver}`,
     transcript,

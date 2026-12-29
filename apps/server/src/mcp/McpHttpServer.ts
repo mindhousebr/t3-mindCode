@@ -130,6 +130,7 @@ import {
 } from "./toolkits/device/tools.ts";
 import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
+import { PlannerReplies } from "../orchestration-v2/PlannerSkill.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
@@ -329,6 +330,7 @@ const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 const FORGE_LOOKUP_WAIT_NANOS = Duration.toNanosUnsafe(FORGE_LOOKUP_WAIT);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
+  const planners = yield* PlannerReplies;
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -467,6 +469,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
+    const planner = planners.current(invocation.thread);
     const asked = withModeLimit(
       withLinkLabel(withSenderThread(invocation, request), request),
       request,
@@ -483,6 +486,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      planner,
       questionCursor:
         limited.client?.linked === true
           ? request.headers[McpInvocationContext.QUESTION_CURSOR_HEADER]
@@ -524,7 +528,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
 
 const layerMcpAuthMiddleware = HttpRouter.middleware<{
   provides: McpInvocationContext.McpInvocationContext;
-}>()(makeMcpAuthMiddleware).layer;
+}>()(makeMcpAuthMiddleware).layer.pipe(Layer.provide(PlannerReplies.layer));
 
 /** Claude Code spills oversized results to files, losing locators; bound both text and its preferred structuredContent. */
 export const MAX_SNAPSHOT_TEXT_BYTES = 20_000;
@@ -1664,7 +1668,10 @@ export const layerOrchestratorToolkit = servedToolkitRegistration(
 export const layerThreadToolkit = servedToolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
 const layerWorkflowToolkit = servedToolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
-export const layerMessageToolkit = servedToolkitRegistration(MessageToolkit, MessageHandlers.layer);
+export const layerMessageToolkit = servedToolkitRegistration(
+  MessageToolkit,
+  MessageHandlers.layer,
+).pipe(Layer.provide(OrchestratorMcpService.layer));
 
 const layerWorktreeToolkitRegistration = servedToolkitRegistration(
   WorktreeToolkit,

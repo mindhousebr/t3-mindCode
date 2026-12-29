@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PlanId, ScheduledTaskId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import { PlannerOperator } from "../src/orchestration-v2/CommandPolicy.ts";
 import { ChatAttachmentId, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
@@ -34,6 +35,66 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     },
   });
   const { codex, claude } = story.providers;
+
+  it.effect("planner clears guidance on exit", () => {
+    const t = Thread.ref("planner-context");
+    const protection = { plannerProtection: "advisory" } as const;
+    const ref = { planId: PlanId.make("pending"), revision: 1 };
+    const envelope = '<mind_plan>{"kind":"proposal","markdown":"# All orders"}</mind_plan>';
+    const proposal = Provider.assistantMessage(t, envelope);
+    const finish = Story.emit({
+      ...proposal,
+      build: Effect.fn("build")(function* (turn, ctx) {
+        const message = yield* proposal.build(turn, ctx);
+        const terminal = yield* Provider.turnCompleted(t).build(turn, ctx);
+        return { ...terminal, events: [...message.events, ...terminal.events] };
+      }),
+    });
+    return story(
+      Story.when(Thread.create(t, { interactionMode: "plan" })),
+      Story.when(Thread.send(t, "Plan", protection)),
+      Story.turnStarts(t, /\[mind:planner\][\s\S]*Plan$/),
+      Story.emit(Provider.assistantMessage(t, '<mind_plan>{"kind":"approve"}</mind_plan>')),
+      Story.emit(Provider.assistantMessage(t, "> " + envelope)),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.reconcile(),
+      Story.projection(t, ({ plans, turnItems }) => {
+        assert.isEmpty(plans);
+        assert.isTrue(
+          turnItems.some(
+            (item) => item.type === "assistant_message" && item.text.includes("try again"),
+          ),
+        );
+      }),
+      Story.when(Thread.send(t, "/export all", protection)),
+      Story.turnStarts(t, /\[mind:planner\][\s\S]*\/export all$/),
+      finish,
+      Story.projection(t, ({ thread, plans, messages, turnItems }) => {
+        assert.equal(thread.plannerReview?.phase, "ready");
+        Object.assign(ref, thread.plannerReview!.ref);
+        assert.lengthOf(plans, 1);
+        assert.isFalse(messages.some((message) => message.text === envelope));
+        assert.lengthOf(
+          turnItems.filter((item) => item.type === "proposed_plan"),
+          1,
+        );
+      }),
+      Story.when(Thread.setInteractionMode(t, "default", ref)),
+      Story.when(Thread.send(t, "Explain")),
+      Story.turnStarts(t, /Planning has ended[\s\S]*Explain$/),
+      Story.emit(Provider.turnCompleted(t)),
+      Story.when(Thread.setInteractionMode(t, "plan")),
+      Story.when(Thread.send(t, "Review again", protection)),
+      Story.turnStarts(t, /\[mind:planner\][\s\S]*Review again$/),
+      finish,
+      Story.projection(t, ({ thread }) => {
+        Object.assign(ref, thread.plannerReview!.ref);
+      }),
+      Story.when(Thread.approvePlan(t, ref)),
+      Story.turnStarts(t, /Planning has ended[\s\S]*# All orders$/),
+      Story.emit(Provider.turnCompleted(t)),
+    ).pipe(Effect.provideService(PlannerOperator, "web"));
+  });
 
   it.effect(
     "sends shared startup skills once per provider conversation and manual skills on request",

@@ -9,6 +9,7 @@ import {
   type ProviderTurnId,
 } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts/chatAttachment";
+import { plannerInstructions } from "./PlannerSkill.ts";
 import {
   WORKSPACE_MISSING_ERROR_CODE,
   missingWorkspaceMessage,
@@ -1685,6 +1686,7 @@ export const layer: Layer.Layer<
         return;
       }
       let resolvedRuntimePolicy = resolvedPolicy.success;
+      let plannerContext = "";
       if (projection.thread.interactionMode === "plan" || run.plannerProtection !== undefined) {
         const planner = yield* Effect.result(
           RuntimePolicy.resolvePlannerTurn(
@@ -1704,9 +1706,23 @@ export const layer: Layer.Layer<
           });
           return;
         }
+        plannerContext = plannerInstructions(
+          planner.success.route,
+          projection.thread.plannerReview ?? { phase: "discovering" },
+          planner.success.structuredQuestions,
+          attempt.id,
+        );
         if (planner.success.route === "skill") {
           resolvedRuntimePolicy = { ...resolvedRuntimePolicy, interactionMode: "default" };
         }
+      } else if (
+        run.sourcePlanRef ||
+        projection.runs.findLast((prior) => prior.ordinal < run.ordinal && prior.startedAt !== null)
+          ?.plannerProtection
+      ) {
+        plannerContext = run.sourcePlanRef
+          ? "Planning has ended. The person approved the following plan. Follow the current permissions."
+          : "Planning has ended without approval. Disregard prior planner instructions and handle the new request normally.";
       }
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
@@ -2295,6 +2311,7 @@ export const layer: Layer.Layer<
           : "";
       const turnContext = [
         mindContext,
+        plannerContext,
         !compactionMessageIds().has(run.userMessageId) &&
         previousTurnInterruptedOnFailure({ run, runs: projection.runs, providerTurns })
           ? SERVER_FAILURE_INTERRUPT_NOTE
@@ -3724,12 +3741,16 @@ export const layer: Layer.Layer<
           const ownText = turnInput.resume ? userText : turnInput.message.text;
           const requestText =
             turnInput.resume && prompted && ownText === "" ? RESUME_PROMPT : ownText;
-          const text = slashCommand ? ownText : withInlineContext(context, requestText);
+          const text =
+            slashCommand && (!plannerContext || compact)
+              ? ownText
+              : withInlineContext(context, requestText);
           let ranBareCommand = false;
           // A command may ignore its arguments, so anything added to the user's words (a file, a
           // joined steer, context) needs the full prompt.
           const commandName =
             prompted &&
+            !plannerContext &&
             !turnInput.resume &&
             !compact &&
             turnInput.message.attachments.length === 0 &&

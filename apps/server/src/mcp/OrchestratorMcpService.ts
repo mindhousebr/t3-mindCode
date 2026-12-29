@@ -25,6 +25,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
+  type PlannerReply,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -280,6 +281,11 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpDeleteScheduledTaskInput,
   ) => Effect.Effect<OrchestratorMcpDeleteScheduledTaskResult, OrchestratorMcpFailure>;
+  readonly plannerReply: (
+    scope: McpInvocationScope,
+    input: PlannerReply,
+    replyKey: string,
+  ) => Effect.Effect<{ readonly accepted: true }, OrchestratorMcpFailure>;
   /** Only status reaches the agent, never this value. */
   readonly requestSecret: (
     scope: McpInvocationScope,
@@ -3213,6 +3219,38 @@ const make = Effect.gen(function* () {
             ),
           );
         return { scheduledTaskId: existing.id, deleted: true };
+      },
+    ),
+    plannerReply: Effect.fn("OrchestratorMcpService.plannerReply")(
+      function* (scope, input, replyKey) {
+        const { scope: caller, parent } = yield* loadThreadCaller(scope, "mind_planner_reply");
+        const channel = scope.planner;
+        const { thread } = parent;
+        const review = thread.plannerReview;
+        const run = parent.runs.find((candidate) => candidate.id === channel?.runId);
+        if (
+          !channel ||
+          caller.thread.subagent ||
+          channel.credential !== caller.thread.providerSessionId ||
+          channel.attemptId !== replyKey ||
+          thread.interactionMode !== "plan" ||
+          review?.runId !== channel.runId ||
+          review.phase === "ready" ||
+          run?.status !== "running" ||
+          !run.plannerProtection ||
+          run.activeAttemptId !== channel.attemptId ||
+          run.providerInstanceId !== caller.thread.providerInstanceId ||
+          (input.kind === "unchanged" &&
+            (input.ref.planId !== review.ref?.planId ||
+              input.ref.revision !== review.ref.revision)) ||
+          !channel.submit(input)
+        ) {
+          return yield* failure(
+            "invalid_request",
+            "No matching planning turn is waiting for a reply.",
+          );
+        }
+        return { accepted: true } as const;
       },
     ),
     requestSecret: Effect.fn("OrchestratorMcpService.requestSecret")(function* (scope, input) {

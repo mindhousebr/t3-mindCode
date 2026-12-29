@@ -12,6 +12,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ChatImageAttachment } from "@t3tools/contracts/chatAttachment";
+import { PlannerReply } from "@t3tools/contracts/orchestrationV2";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2ProjectedTurnItem,
@@ -29,6 +30,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -46,6 +49,7 @@ import * as ServerConfig from "../../config.ts";
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import { decodePlannerReply, PlannerReplies } from "../../orchestration-v2/PlannerSkill.ts";
 import {
   OrchestratorCommandRejectedError,
   OrchestratorDispatchError,
@@ -79,6 +83,7 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
+const isPlannerReply = Schema.is(PlannerReply);
 
 const scope: McpInvocationContext.McpInvocationScope = {
   environmentId,
@@ -119,6 +124,9 @@ const client = McpSchema.McpServerClient.of({
 });
 
 interface CoreSupportOptions {
+  readonly settings?: NonNullable<
+    Parameters<typeof McpToolkitSupport.makeMcpTestBaseLayer>[0]
+  >["settings"];
   readonly adapterRegistry?: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>;
   readonly prefix?: string;
   readonly seedThreads?: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -156,6 +164,7 @@ const seedThreadsLayer = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
 
 const layerCoreSupport = (options: CoreSupportOptions = {}) => {
   const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+    ...(options.settings && { settings: options.settings }),
     ...(options.adapterRegistry ? { adapterRegistry: options.adapterRegistry } : {}),
     prefix: options.prefix ?? "t3-mcp-core-",
     name: "mcp-core",
@@ -397,6 +406,174 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
     ),
   ),
 );
+
+it.effect("planner accepts one scoped question and rejects approval by the agent", () => {
+  const grok = ProviderInstanceId.make("grok-build");
+  const driver = ProviderDriverKind.make("cursor");
+  const turns: Array<McpToolkitSupport.ScriptedStartedTurn> = [];
+  const shell = {
+    ...McpToolAccessTestkit.liveThreadShell(threadId, {
+      interactionMode: "plan",
+      activeRunId: null,
+    }),
+    providerInstanceId: grok,
+    modelSelection: { instanceId: grok, model: "grok-test" },
+  };
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const registry = yield* PlannerReplies;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const caller = { ...scope.thread!, providerInstanceId: grok };
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    yield* sessions.set({
+      ...caller,
+      environmentId,
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer test",
+      browserToolsAvailable: true,
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start"),
+      threadId,
+      messageId: MessageId.make("start"),
+      text: "Plan",
+      attachments: [],
+      plannerProtection: "advisory",
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "start_immediately" },
+    });
+    yield* worker.drain();
+    expect(turns).toHaveLength(1);
+    const { turn, events } = turns[0]!;
+    const seen = (matches: (event: OrchestrationV2DomainEvent) => boolean) =>
+      sink.stream({ afterSequence: 0 }).pipe(
+        Stream.filter(({ event }) => matches(event)),
+        Stream.runHead,
+      );
+    yield* seen(
+      (event) =>
+        event.type === "provider-turn.updated" && event.payload.runAttemptId === turn.attemptId,
+    );
+    expect(turn.message.text).toContain(`replyKey="${turn.attemptId}"`);
+    expect(turn.message.text).not.toContain("Prefer a native structured question");
+    const channel = registry.current(caller);
+    expect(channel?.attemptId).toBe(turn.attemptId);
+    const invoke = (input: unknown, thread = caller, replyKey: string = turn.attemptId) =>
+      server.callTool({ name: "mind_planner_reply", arguments: { input, replyKey } }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scope,
+          thread,
+          planner: registry.current(thread),
+        }),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    const reply = {
+      kind: "question",
+      question: {
+        id: "export",
+        header: "Orders",
+        question: "What will you use the export for?",
+        options: [],
+        allowCustomAnswer: true,
+      },
+    };
+    expect(
+      decodePlannerReply('> <mind_plan>{"kind":"proposal","markdown":"x"}</mind_plan>'),
+    ).toBeUndefined();
+    expect(isPlannerReply({ kind: "approve" })).toBe(false);
+    expect(yield* invoke({ kind: "approve" }).pipe(Effect.flip)).toMatchObject({
+      _tag: "InvalidParams",
+    });
+    expect((yield* invoke(reply, { ...caller, threadId: fullAccessThreadId })).isError).toBe(true);
+    expect((yield* invoke(reply, { ...caller, subagent: true })).isError).toBe(true);
+    expect((yield* invoke(reply, { ...caller, providerSessionId: "old" })).isError).toBe(true);
+    expect((yield* invoke(reply, caller, "earlier-turn")).isError).toBe(true);
+    expect((yield* invoke(reply)).structuredContent).toEqual({ accepted: true });
+    expect((yield* invoke(reply)).isError).toBe(true);
+    yield* Queue.offer(events, {
+      type: "turn.terminal",
+      driver,
+      providerThreadId: turn.providerThread.id,
+      providerTurnId: channel!.turnId,
+      runOrdinal: turn.runOrdinal,
+      status: "completed",
+      failure: null,
+      threadDisposition: "reusable",
+    });
+    yield* seen((event) => event.type === "run.updated" && event.payload.status === "completed");
+    expect(registry.current(caller)).toBeUndefined();
+    yield* worker.drain();
+    const projection = yield* threads.getThreadRecords(threadId, ["turnItems", "runtimeRequests"]);
+    const questions = projection.turnItems.flatMap((item) =>
+      item.type === "user_input_request" ? item.questions : [],
+    );
+    expect(questions).toHaveLength(1);
+    expect(questions[0]?.allowCustomAnswer).toBe(true);
+    expect(projection.runtimeRequests).toMatchObject([
+      { status: "pending", responseCapability: { type: "message" } },
+    ]);
+    yield* threads.dispatch({
+      type: "runtime-request.respond",
+      commandId: CommandId.make("reply"),
+      threadId,
+      requestId: projection.runtimeRequests[0]!.id,
+      answers: { export: "Excel" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* worker.drain();
+    expect(turns[1]?.turn.message.text).toContain("Excel");
+    yield* seen(
+      (event) =>
+        event.type === "provider-turn.updated" &&
+        event.payload.runAttemptId === turns[1]!.turn.attemptId,
+    );
+    expect(registry.current(caller)?.attemptId).toBe(turns[1]!.turn.attemptId);
+    expect((yield* invoke(reply)).isError).toBe(true);
+    expect((yield* threads.getThreadRecords(threadId, ["runs"])).runs[1]?.plannerProtection).toBe(
+      "advisory",
+    );
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerMessageToolkit.pipe(
+        Layer.provideMerge(PlannerReplies.layer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(
+          layerCoreSupport({
+            settings: { providerInstances: { [grok]: { driver, enabled: true } } },
+            adapterRegistry: ProviderAdapterRegistry.layerSingle(
+              McpToolkitSupport.makeScriptedProviderAdapter({
+                instanceId: grok,
+                driver,
+                model: shell.modelSelection.model,
+                cwd: process.cwd(),
+                turns,
+                capabilities: {
+                  ...CodexProviderCapabilities,
+                  planning: {
+                    ...CodexProviderCapabilities.planning,
+                    supportsStructuredQuestions: false,
+                  },
+                },
+              }),
+            ),
+            seedThreads: [
+              shell,
+              McpToolAccessTestkit.liveThreadShell(fullAccessThreadId, {
+                activeRunId: RunId.make("other"),
+              }),
+            ],
+          }),
+        ),
+      ),
+    ),
+  );
+});
 
 it.effect("captures send_to_user results for providers that drop MCP outputs", () =>
   Effect.gen(function* () {

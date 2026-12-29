@@ -296,6 +296,7 @@ import {
   queuedRunsInDeliveryOrder,
   steerQueuePosition,
 } from "./QueuedRunOrder.ts";
+import { plannerQuestionId } from "./PlannerReview.ts";
 import {
   isRuntimePolicyAboveCeilingError,
   plannerCapabilities,
@@ -14490,6 +14491,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           })
           .pipe(mapDispatchError(command));
         yield* refuseMovedThread(command, thread.handoff);
+        if (
+          context.node?.runId &&
+          runtimeRequest.id === plannerQuestionId(context.node.runId) &&
+          (thread.interactionMode !== "plan" ||
+            thread.plannerReview?.runId !== context.node.runId ||
+            thread.plannerReview.phase !== "clarifying")
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "This planning question is no longer current. Dismiss it to continue.",
+          });
+        }
         if (runs.length === 0) answerModel = command.modelSelection;
         const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
         if (

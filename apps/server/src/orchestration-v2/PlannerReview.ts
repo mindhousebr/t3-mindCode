@@ -1,7 +1,8 @@
 import {
   PlanId,
   EventId,
-  type NodeId,
+  NodeId,
+  RuntimeRequestId,
   type ProjectId,
   TurnItemId,
   type RunId,
@@ -17,6 +18,7 @@ import {
 import type { PlannerRef, PlannerReview } from "@t3tools/contracts/planner";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Schema from "effect/Schema";
+import { decodePlannerReply } from "./PlannerSkill.ts";
 
 const isPlannerReply = Schema.is(PlannerReply);
 
@@ -56,8 +58,66 @@ export interface PlannerResult {
 export function makePlannerTurn(run: OrchestrationV2Run) {
   let proposal: Proposal | undefined;
   let card: Card | undefined;
+  let envelope: { turnId: ProviderTurnId; reply: PlannerReply } | undefined;
   const scopedPlan = (id: PlanId) => PlanId.make(`plan:planner:${run.id}:${id}`);
   return {
+    filterMessage(
+      event: ProviderAdapter.ProviderAdapterEvent,
+      turnId: ProviderTurnId | null,
+    ): ProviderAdapter.ProviderAdapterEvent | undefined {
+      if (event.type === "message.updated") {
+        const { message } = event;
+        if (
+          message.threadId === run.threadId &&
+          message.runId === run.id &&
+          message.role === "assistant"
+        ) {
+          envelope = undefined;
+          const body = message.text.trimStart();
+          if (
+            body.startsWith("<mind_plan>") ||
+            (message.streaming && "<mind_plan>".startsWith(body))
+          )
+            return;
+        }
+      }
+      if (
+        event.type !== "turn_item.updated" ||
+        event.turnItem.threadId !== run.threadId ||
+        event.turnItem.runId !== run.id ||
+        !turnId ||
+        event.turnItem.providerTurnId !== turnId ||
+        event.turnItem.providerThreadId !== run.providerThreadId ||
+        event.turnItem.parentItemId !== null
+      )
+        return event;
+      // A later assistant segment or tool means the preceding segment wasn't the final answer.
+      envelope = undefined;
+      const item = event.turnItem;
+      if (item.type !== "assistant_message") return event;
+      const body = item.text.trimStart();
+      if (!body.startsWith("<mind_plan>"))
+        return item.streaming && "<mind_plan>".startsWith(body) ? undefined : event;
+      if (
+        item.streaming ||
+        item.status !== "completed" ||
+        item.delivery === "async" ||
+        (item.phase && item.phase !== "final_answer") ||
+        item.attachments?.length
+      )
+        return;
+      const reply = decodePlannerReply(body);
+      if (!reply)
+        return {
+          ...event,
+          turnItem: {
+            ...item,
+            text: "The plan could not be read. Ask the agent to try again or switch agents.",
+          },
+        };
+      envelope = { turnId, reply };
+      return;
+    },
     observe(
       event: ProviderAdapter.ProviderAdapterEvent,
       rootEnded: boolean,
@@ -114,9 +174,95 @@ export function makePlannerTurn(run: OrchestrationV2Run) {
       ) {
         return { ...owner, native: proposal, reply: { kind: "proposal", markdown: card.markdown } };
       }
-      return !proposal && !card && isPlannerReply(reply) ? { ...owner, reply } : undefined;
+      const response = reply ?? (envelope?.turnId === providerTurnId ? envelope.reply : undefined);
+      return !proposal && !card && isPlannerReply(response)
+        ? { ...owner, reply: response }
+        : undefined;
     },
   };
+}
+
+export const plannerQuestionId = (runId: RunId) =>
+  RuntimeRequestId.make(`request:planner:${runId}`);
+
+export function plannerQuestionEvents(
+  event: OrchestrationV2DomainEvent,
+  run: OrchestrationV2Run,
+  rootNodeId: NodeId,
+  providerTurnId: ProviderTurnId,
+  question: Extract<PlannerReply, { kind: "question" }>["question"],
+): OrchestrationV2DomainEvent[] {
+  const { threadId, occurredAt } = event;
+  const nodeId = NodeId.make(`node:planner:${run.id}`);
+  const requestId = plannerQuestionId(run.id);
+  const common = {
+    threadId,
+    runId: run.id,
+    nodeId,
+    occurredAt,
+    providerInstanceId: run.providerInstanceId,
+  };
+  const item = {
+    threadId,
+    runId: run.id,
+    providerThreadId: run.providerThreadId,
+    providerTurnId,
+    nativeItemRef: null,
+    status: "waiting" as const,
+    startedAt: occurredAt,
+    completedAt: null,
+  };
+  return [
+    {
+      ...common,
+      id: EventId.make(`${event.id}:planner:node`),
+      type: "node.updated",
+      payload: {
+        ...item,
+        id: nodeId,
+        parentNodeId: rootNodeId,
+        rootNodeId,
+        kind: "user_input_request",
+        countsForRun: false,
+        runtimeRequestId: requestId,
+        checkpointScopeId: null,
+      },
+    },
+    {
+      ...common,
+      id: EventId.make(`${event.id}:planner:request`),
+      type: "runtime-request.updated",
+      payload: {
+        id: requestId,
+        nodeId,
+        providerTurnId,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: occurredAt,
+        resolvedAt: null,
+      },
+    },
+    {
+      ...common,
+      id: EventId.make(`${event.id}:planner:question`),
+      type: "turn-item.updated",
+      payload: {
+        ...item,
+        id: TurnItemId.make(`item:planner:${run.id}`),
+        nodeId,
+        parentItemId: null,
+        ordinal: 1,
+        title: null,
+        updatedAt: occurredAt,
+        type: "user_input_request",
+        requestId,
+        questions: [question],
+        responseMode: "message",
+      },
+    },
+  ];
 }
 
 export function proposalEvents(input: {

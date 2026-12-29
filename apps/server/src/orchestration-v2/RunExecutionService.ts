@@ -46,6 +46,8 @@ import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
+import { PlannerReplies, type PlannerChannel } from "./PlannerSkill.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -837,6 +839,7 @@ export const layer: Layer.Layer<
   | ProviderEventIngestor.ProviderEventIngestorV2
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
+  | McpProviderSessions
   | PreviewAgentActivity.PreviewAgentActivity
   | TurnItemPositionStore.TurnItemPositionStoreV2
   | ThreadCommandExecutor.ThreadCommandExecutor
@@ -859,6 +862,8 @@ export const layer: Layer.Layer<
       Effect.orElseSucceed(() => true),
     );
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const planners = yield* PlannerReplies;
+    const credentials = yield* McpProviderSessions;
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const finalizationObserver = yield* RunFinalizationService.RunFinalizationObserver;
@@ -1521,6 +1526,7 @@ export const layer: Layer.Layer<
         const rootTerminalSeen = yield* Ref.make(false);
         const planner =
           input.run.plannerProtection === undefined ? undefined : makePlannerTurn(input.run);
+        let channel: PlannerChannel | undefined;
         const rootRunFinalized = yield* Ref.make(false);
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
@@ -2393,6 +2399,44 @@ export const layer: Layer.Layer<
           accepted: boolean;
         }) {
           if (!accepted) return;
+          if (planner) {
+            if (
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.runAttemptId === input.attempt.id &&
+              event.providerTurn.providerThreadId === input.providerThread.id &&
+              event.providerTurn.status === "running" &&
+              channel?.turnId !== event.providerTurn.id &&
+              !(yield* Ref.get(rootTerminalSeen))
+            ) {
+              const credential = yield* credentials.read(input.run.threadId);
+              if (
+                credential &&
+                !credential.subagent &&
+                credential.providerInstanceId === input.run.providerInstanceId
+              ) {
+                channel = planners.open(
+                  input.run,
+                  input.attempt.id,
+                  event.providerTurn.id,
+                  credential.providerSessionId,
+                );
+              }
+            }
+            if (event.type === "turn.terminal" && channel) {
+              const reply = channel.close();
+              if (event.status === "completed" && channel.turnId === event.providerTurnId && reply)
+                event = { ...event, plannerReply: reply };
+              channel = undefined;
+            }
+            if (event.type === "message.updated" || event.type === "turn_item.updated") {
+              const filtered = planner.filterMessage(
+                event,
+                (yield* Ref.get(eventRouting)).rootProviderTurnId,
+              );
+              if (!filtered) return;
+              event = filtered;
+            }
+          }
           const now = DateTime.toEpochMillis(yield* DateTime.now);
           if (event.type === "turn.terminal") {
             yield* Ref.set(terminalEvent, event);
@@ -2889,6 +2933,7 @@ export const layer: Layer.Layer<
                 }),
             ),
             Effect.ensuring(endPreviewActivity),
+            Effect.ensuring(Effect.sync(() => channel?.close())),
             Effect.ensuring(eventSubscription.close),
           );
 
@@ -3075,4 +3120,4 @@ export const layer: Layer.Layer<
       }),
     } satisfies RunExecutionServiceV2Shape);
   }),
-);
+).pipe(Layer.provide(PlannerReplies.layer));

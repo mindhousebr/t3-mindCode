@@ -1,4 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import { PlannerReply } from "@t3tools/contracts/orchestrationV2";
+import { OrchestratorMcpService } from "../../OrchestratorMcpService.ts";
 import { SEND_TO_USER_MAX_LENGTH, SEND_TO_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as Schema from "effect/Schema";
 import * as McpSchema from "effect/ai/McpSchema";
@@ -39,4 +41,24 @@ const SendToUserTool = Tool.make(SEND_TO_USER_TOOL_NAME, {
   // Claude Code defers MCP tools behind ToolSearch; Anthropic says to declare this from the first request.
   .annotate(Tool.Meta, { "anthropic/alwaysLoad": true });
 
-export const MessageToolkit = Toolkit.make(SendToUserTool);
+const PlannerTool = Tool.make("mind_planner_reply", {
+  description:
+    "In Mind Code planning only, submit one question, a complete plan or an unchanged reference. End the turn after acceptance. This cannot approve or execute.",
+  parameters: Schema.Struct({ replyKey: Schema.String, input: PlannerReply }),
+  success: Schema.Struct({ accepted: Schema.Literal(true) }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    OrchestratorMcpService,
+  ],
+})
+  .annotate(Tool.Title, "Submit a planner reply")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const MessageToolkit = Toolkit.make(SendToUserTool, PlannerTool);

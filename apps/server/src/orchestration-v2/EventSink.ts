@@ -26,7 +26,12 @@ import {
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
-import { nextPlannerReview, proposalEvents, type PlannerResult } from "./PlannerReview.ts";
+import {
+  nextPlannerReview,
+  plannerQuestionEvents,
+  proposalEvents,
+  type PlannerResult,
+} from "./PlannerReview.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -807,6 +812,17 @@ const layerBase: Layer.Layer<
           extra.push(...proposal.events);
           next = nextPlannerReview(review, { kind: "proposal", runId, ref: proposal.ref });
         } else {
+          if (reply?.kind === "question" && result && run?.rootNodeId) {
+            extra.push(
+              ...plannerQuestionEvents(
+                event,
+                run,
+                run.rootNodeId,
+                result.providerTurnId,
+                reply.question,
+              ),
+            );
+          }
           next = nextPlannerReview(
             review,
             reply?.kind === "unchanged"

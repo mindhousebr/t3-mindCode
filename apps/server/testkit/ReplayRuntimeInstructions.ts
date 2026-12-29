@@ -2,6 +2,43 @@ import type { ProviderReplayTranscript } from "@t3tools/contracts/orchestrationV
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import { withInlineContext } from "../src/orchestration-v2/ContextHandoffDelivery.ts";
+import { plannerInstructions } from "../src/orchestration-v2/PlannerSkill.ts";
+import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
+
+// Old planning recordings predate the server's inline instructions. Match the full
+// prompt, including the attempt derived from this fixture's deterministic thread id.
+export function materializePlannerPrompt(
+  transcript: ProviderReplayTranscript,
+  driver: ProviderDriverKind,
+  commands: ReadonlyArray<OrchestrationV2Command>,
+): ProviderReplayTranscript {
+  const message = commands.find((command) => command.type === "message.dispatch");
+  if (!message?.plannerProtection) return transcript;
+  const runId = derive.run({ threadId: message.threadId, ordinal: 1 });
+  const key = derive.runAttempt({ runId, attemptOrdinal: 1 });
+  const context = plannerInstructions(
+    driver === "codex" || driver === "cursor" ? "native" : "skill",
+    { phase: "discovering" },
+    driver !== "cursor",
+    key,
+  );
+  const replace = (value: unknown): unknown => {
+    if (typeof value === "string" && !value.includes("[mind:planner]"))
+      return value.replace(message.text, () => withInlineContext(context, message.text));
+    if (Array.isArray(value)) return value.map(replace);
+    if (isRecord(value))
+      return Object.fromEntries(Object.entries(value).map(([key, part]) => [key, replace(part)]));
+    return value;
+  };
+  return {
+    ...transcript,
+    entries: transcript.entries.map((entry) =>
+      entry.type === "expect_outbound" ? { ...entry, frame: replace(entry.frame) } : entry,
+    ),
+  };
+}
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,
