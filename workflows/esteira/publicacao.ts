@@ -104,6 +104,45 @@ export const publicacaoFalhou = async (
   );
 };
 
+export interface Andamento {
+  /** `sem-execucao` quando nenhuma publicação do ambiente traz o commit ainda. */
+  readonly estado: "publicada" | "publicando" | "falhou" | "sem-execucao";
+  readonly url: string | null;
+}
+
+/** Em que pé está a publicação do commit no ambiente, com uma leitura só das execuções. */
+export const andamentoDaPublicacao = async (
+  comando: ReadonlyArray<string>,
+  projeto: Pick<Projeto, "repo">,
+  commit: string,
+  publicacao: Publicacao,
+): Promise<Andamento> => {
+  const busca = new URLSearchParams({ branch: publicacao.branch, per_page: "30" });
+  const { workflow_runs: execucoes } = await gh(comando, [
+    "api",
+    `repos/${projeto.repo}/actions/workflows/${encodeURIComponent(publicacao.workflow)}/runs?${busca}`,
+  ]);
+  const publicacoes: ReadonlyArray<{
+    head_sha: string;
+    conclusion: string | null;
+    html_url?: string;
+  }> = (execucoes ?? []).filter((execucao: { event: string }) =>
+    ["push", "workflow_dispatch"].includes(execucao.event),
+  );
+  const certa = publicacoes.find(({ conclusion }) => conclusion === "success");
+  if (certa !== undefined && (await contem(comando, projeto, certa.head_sha, commit))) {
+    return { estado: "publicada", url: certa.html_url ?? null };
+  }
+  const ultima = publicacoes[0];
+  if (ultima === undefined || !(await contem(comando, projeto, ultima.head_sha, commit))) {
+    return { estado: "sem-execucao", url: null };
+  }
+  return {
+    estado: ultima.conclusion === null ? "publicando" : "falhou",
+    url: ultima.html_url ?? null,
+  };
+};
+
 /** Leva o commit, com tudo que veio antes dele, para a branch de produção. */
 export const enviarParaProducao = async (
   comando: ReadonlyArray<string>,

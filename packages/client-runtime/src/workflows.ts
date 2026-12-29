@@ -471,6 +471,77 @@ export function workflowRunState(
   }
 }
 
+export interface WorkflowIssueActivity {
+  /** What the run is doing: its first tag, or its state when it has none or cannot go on. */
+  readonly label: string;
+  readonly tone: WorkflowRunTone;
+}
+
+/** A run's state on the card it is about. */
+export function workflowIssueActivity(
+  node: WorkflowRunNode,
+  resolve: M = mSource,
+): WorkflowIssueActivity {
+  const { word, tone } = workflowRunState(node, resolve);
+  const held =
+    tone === "input" || tone === "failed" || (node.run.detail ?? "").startsWith("queue ");
+  return { label: held ? word : (node.run.tags?.[0] ?? word), tone };
+}
+
+export const workflowIssueKey = (ref: Pick<IssueRef, "tracker" | "scope" | "key">): string =>
+  JSON.stringify([ref.tracker, ref.scope, ref.key]);
+
+/** The run a card shows, and what the run before it about the same issue delivered. */
+export interface WorkflowIssueRun extends WorkflowRunNode {
+  /** The web address the last finished run about the issue returned, such as its pull request. */
+  readonly delivered: string | null;
+}
+
+/** Where a card's run leads: the work it waits on outside, or null for the run itself. */
+export function workflowIssueLink({ run, delivered }: WorkflowIssueRun): string | null {
+  const waitsOnSignal =
+    run.status === "waiting" && !/^(agent|sleep|queue) /.test(run.detail ?? "agent ");
+  return waitsOnSignal ? delivered : null;
+}
+
+/** The newest unfinished run about each issue, by `workflowIssueKey`. `runs` is newest first. */
+export function workflowRunsByIssue(
+  runs: ReadonlyArray<WorkflowRun>,
+  questions: ReadonlyArray<WorkflowQuestion>,
+): ReadonlyMap<string, WorkflowIssueRun> {
+  const byIssue = new Map<string, WorkflowIssueRun>();
+  const ended = new Set<string>();
+  for (const run of runs) {
+    if (run.subject === undefined) continue;
+    const issue = workflowReferenceIssue(run.subject);
+    if (issue === null) continue;
+    const key = workflowIssueKey(issue);
+    const live = byIssue.get(key);
+    if (run.endedAt !== null) {
+      if (live === undefined || ended.has(key)) continue;
+      ended.add(key);
+      if (typeof run.result === "string" && isWebUrl(run.result)) {
+        byIssue.set(key, { ...live, delivered: run.result });
+      }
+      continue;
+    }
+    if (live !== undefined) continue;
+    byIssue.set(key, {
+      run,
+      delivered: null,
+      children: [],
+      questions: questions.filter((question) => question.runId === run.runId),
+    });
+  }
+  return byIssue;
+}
+
+/** Changes when a run about an issue starts, ends or finishes a step, which may move its card. */
+export const workflowIssueRevision = (byIssue: ReadonlyMap<string, WorkflowRunNode>): string =>
+  JSON.stringify(
+    [...byIssue.values()].map(({ run }) => [run.runId, run.progress?.done ?? 0]).sort(),
+  );
+
 const firstLine = (text: string) => text.trim().split("\n", 1)[0]!.trim();
 
 /** What a run is at right now, as the line under its title. */

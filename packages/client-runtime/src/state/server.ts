@@ -75,6 +75,8 @@ import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
   type WorkflowRunNode,
+  workflowIssueRevision,
+  workflowRunsByIssue,
   workflowRunRefreshKey,
 } from "../workflows.ts";
 import {
@@ -1541,6 +1543,24 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
   });
 
+  const workflowRunsByIssueLive = Atom.family((environmentId: EnvironmentId) => {
+    const snapshot = liveWorkflowSnapshot(environmentId);
+    return Atom.make((get) => {
+      const live = snapshot(get);
+      return workflowRunsByIssue(live?.runs ?? [], live?.questions ?? []);
+    }).pipe(Atom.withLabel(`environment-data:server:workflows:by-issue:${environmentId}`));
+  });
+  // A string, so a list that shows cards is told only of what may have moved one.
+  const workflowIssueRevisionAcross = Atom.family((environmentIdsKey: string) =>
+    Atom.make((get) =>
+      JSON.stringify(
+        (JSON.parse(environmentIdsKey) as EnvironmentId[]).map((environmentId) =>
+          workflowIssueRevision(get(workflowRunsByIssueLive(environmentId))),
+        ),
+      ),
+    ).pipe(Atom.withLabel(`environment-data:server:workflows:issue-revision:${environmentIdsKey}`)),
+  );
+
   // Read when an item's view opens: the live list holds only the newest runs of every subject.
   const workflowRunsAbout = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:workflows:about",
@@ -1790,6 +1810,8 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     workflowRunsAbout,
     workflowRunsAboutEverywhere,
+    workflowRunsByIssueLive,
+    workflowIssueRevisionAcross,
     // Read again whenever the server loads the files or finds them wrong, which `revision` says.
     workflowDefinition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:definition",

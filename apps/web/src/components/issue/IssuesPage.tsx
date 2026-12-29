@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
   groupIssues,
@@ -128,7 +128,8 @@ import { issueEnvironment, useIssueList } from "~/state/issues";
 import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "~/state/server";
+import { useWorkflowEnvironmentIds } from "~/components/workflows/useWorkflowEnvironmentIds";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
@@ -298,7 +299,17 @@ export function IssuesPage() {
     () => {
       if (!list.isPending) list.reload();
     },
-    { key: JSON.stringify(targets) },
+    // A board is watched while others move its cards; a plain list is mostly read once.
+    { key: JSON.stringify(targets), ...(kanban ? { intervalMs: 30_000 } : {}) },
+  );
+  const workflowEnvironmentIds = useWorkflowEnvironmentIds();
+  useAtomSubscribe(
+    serverEnvironment.workflowIssueRevisionAcross(
+      JSON.stringify(kanban ? workflowEnvironmentIds : []),
+    ),
+    () => {
+      if (!list.awaitingFirstAnswer) list.reload();
+    },
   );
 
   const [pagesAtom] = useState(() =>

@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 
 import {
+  andamentoDaPublicacao,
   contem,
   enviarParaProducao,
   lerPr,
@@ -40,6 +41,8 @@ const {
   workflow,
   every,
   Tick,
+  webhook,
+  WebhookRequest,
   step,
   agent,
   ask,
@@ -50,7 +53,13 @@ const {
   skip,
   sleep,
   stop,
+  tags,
   title,
+  wait,
+  runs,
+  cancel,
+  signal,
+  signalAll,
 } = T3;
 const { subject, Issue } = T3;
 type Issue = typeof Issue.Type;
@@ -116,6 +125,8 @@ const Registro = Schema.Struct({
   ]),
   entrega: Schema.optional(Entrega),
   commit: Schema.optional(Schema.String),
+  /** O merge que já acordou o acompanhamento da publicação. */
+  acompanhado: Schema.optional(Schema.String),
 });
 type Registro = typeof Registro.Type;
 
@@ -165,6 +176,31 @@ const comentar = (issue: Issue, rodada: number, assunto: string, corpo: string) 
 
 const Demanda = Schema.Struct({ issue: Issue, pasta: Schema.String, rodada: Schema.Number });
 
+const Acompanhada = Schema.Struct({
+  issue: Issue,
+  pasta: Schema.String,
+  rodada: Schema.Number,
+  ambiente: Schema.Literals(["homologacao", "producao"]),
+});
+
+/** A mesma rodada e ambiente têm um acompanhamento só, por mais que se peça. */
+const acompanhar = (dados: typeof Acompanhada.Type) =>
+  start(publicacao, dados, {
+    key: `${chaveDaRodada(dados.issue.scope, dados.issue.key, dados.rodada)}/${dados.ambiente}`,
+    subject: dados.issue,
+  });
+
+/** Acorda quem dorme à espera de uma nova publicação do ambiente. */
+const acordar = (pasta: string, ambiente: (typeof Acompanhada.Type)["ambiente"]) =>
+  signalAll({ workflow: "esteira-publicacao", channel: `${pasta}/${ambiente}` }, "mudou");
+
+const encerrarAcompanhamentos = (issue: Issue, motivo: string) =>
+  Effect.gen(function* () {
+    for (const run of yield* runs({ workflow: "esteira-publicacao", subject: issue })) {
+      if (run.endedAt === null) yield* cancel(run.id, motivo);
+    }
+  });
+
 const cartao = workflow(
   "esteira-cartao",
   {
@@ -187,6 +223,8 @@ const cartao = workflow(
   Effect.fn(function* ({ issue, pasta, rodada }) {
     yield* title(`${issue.displayKey} ${issue.title} (rodada ${rodada})`);
     yield* subject(issue);
+    // O quadro mostra a etiqueta no cartão enquanto a execução anda.
+    yield* tags(["Desenvolvendo"]);
     // O servidor guarda a leitura do cartão por 30 segundos, e a listagem que abriu a rodada não.
     for (let espera = 1; espera <= 3; espera++) {
       const alcancou = yield* step(
@@ -434,12 +472,15 @@ const cartao = workflow(
       yield* step(
         "guardar-pr",
         { returns: Schema.Void },
-        registroDe(issue).update((atual) => ({
-          ...Option.getOrUndefined(atual),
-          rodada,
-          estado: "pr" as const,
-          entrega,
-        })),
+        Effect.andThen(
+          registroDe(issue).update((atual) => ({
+            ...Option.getOrUndefined(atual),
+            rodada,
+            estado: "pr" as const,
+            entrega,
+          })),
+          acompanhar({ issue, pasta, rodada, ambiente: "homologacao" }),
+        ),
       );
       return entrega.prUrl;
     }
@@ -457,6 +498,7 @@ const Acao = Schema.Struct({
   estado: Schema.NullOr(Registro.fields.estado),
   passo: Schema.Literals([
     "nova-rodada",
+    "acompanhar",
     "chamar-qa",
     "liberar",
     "avisar-pr-fechado",
@@ -529,6 +571,7 @@ const olharProjeto = (config: Config, projeto: Projeto) =>
   Effect.gen(function* () {
     const acoes: Array<typeof Acao.Type> = [];
     const avisos: Array<string> = [];
+    const abertos: Array<string> = [];
     const cartoes = yield* issues.list({
       project: projeto.pasta,
       state: "all",
@@ -546,10 +589,20 @@ const olharProjeto = (config: Config, projeto: Projeto) =>
             commit: undefined,
           })
         : situacaoDe(config, projeto, issue, registro).pipe(
-            Effect.map(({ situacao, commit }) => ({
-              passo: proximoPasso(registro.estado as Estado, situacao, config),
-              commit,
-            })),
+            Effect.map(({ situacao, commit }) => {
+              const passo = proximoPasso(registro.estado as Estado, situacao, config);
+              const publicando = registro.estado === "pr" && situacao.pr === "integrado";
+              if (registro.estado === "pr" && situacao.pr === "aberto" && registro.entrega) {
+                abertos.push(registro.entrega.prUrl);
+              }
+              return {
+                passo:
+                  passo === "nada" && publicando && registro.acompanhado !== commit
+                    ? ("acompanhar" as const)
+                    : passo,
+                commit,
+              };
+            }),
             // Um PR ilegível não pode impedir os outros cartões de andar.
             Effect.catch((erro) => {
               avisos.push(`${projeto.nome} ${issue.displayKey}: ${String(erro)}`);
@@ -580,8 +633,25 @@ const olharProjeto = (config: Config, projeto: Projeto) =>
         ...(visto.commit === undefined ? {} : { commit: visto.commit }),
       });
     }
-    return { acoes, avisos };
+    return { acoes, avisos, abertos };
   });
+
+const olharTudo = Effect.gen(function* () {
+  const { config, avisos } = yield* configuracaoComAvisos;
+  const vistos = yield* Effect.forEach(config.projetos, (projeto) =>
+    olharProjeto(config, projeto).pipe(
+      Effect.catch((erro) =>
+        Effect.succeed({ acoes: [], abertos: [], avisos: [`${projeto.nome}: ${String(erro)}`] }),
+      ),
+    ),
+  );
+  return {
+    gh: config.gh,
+    acoes: vistos.flatMap((visto) => visto.acoes),
+    abertos: vistos.flatMap((visto) => visto.abertos),
+    avisos: [...avisos, ...vistos.flatMap((visto) => visto.avisos)],
+  };
+});
 
 /** Um cartão sem aprovação do QA que iria para produção junto com o commit. */
 const cartaoQueSegura = (config: Config, projeto: Projeto, issue: Issue, commit: string) =>
@@ -612,6 +682,7 @@ const cartaoQueSegura = (config: Config, projeto: Projeto, issue: Issue, commit:
 const executar = ({ issue, pasta, rodada, estado, passo, commit }: typeof Acao.Type) =>
   Effect.gen(function* () {
     if (passo === "nova-rodada") {
+      yield* encerrarAcompanhamentos(issue, "O cartão voltou para A fazer.");
       yield* start(
         cartao,
         { issue, pasta, rodada },
@@ -627,6 +698,15 @@ const executar = ({ issue, pasta, rodada, estado, passo, commit }: typeof Acao.T
     const guardar = (mudanca: Partial<Registro>) =>
       registroDe(issue).set({ ...registro, ...mudanca });
     const { entrega } = registro;
+    if (passo === "acompanhar") {
+      // Quem dorme à espera do merge acorda; quem não tinha acompanhamento ganha um já acordado.
+      const { runId } = yield* acompanhar({ issue, pasta, rodada, ambiente: "homologacao" });
+      yield* signal({ runId, wait: "merge" }, "integrado", { id: `merge/${runId}` });
+      return yield* guardar({ acompanhado: commit });
+    }
+    if (["concluir", "liberar", "avisar-pr-fechado"].includes(passo)) {
+      yield* encerrarAcompanhamentos(issue, "O cartão saiu da esteira.");
+    }
     if (passo === "concluir") return yield* guardar({ estado: "concluido" });
     if (passo === "liberar") return yield* guardar({ estado: "parado" });
     if (passo === "avisar-pr-fechado") {
@@ -684,6 +764,9 @@ const executar = ({ issue, pasta, rodada, estado, passo, commit }: typeof Acao.T
           `**Não deu para publicar: há conflito entre homologação e ${projeto.producao.branch}.** Resolva no GitHub e o cartão segue sozinho.`,
         );
       }
+      if (envio === "enviado") {
+        yield* acompanhar({ issue, pasta, rodada, ambiente: "producao" });
+      }
       return;
     }
     if (entrega === undefined)
@@ -697,11 +780,161 @@ const executar = ({ issue, pasta, rodada, estado, passo, commit }: typeof Acao.T
     yield* comentar(issue, rodada, ambiente, roteiroQA(entrega, projeto, ambiente, rodada));
     yield* mover(issue, destino);
     yield* guardar({ estado: ambiente, ...(commit === undefined ? {} : { commit }) });
+    yield* acordar(pasta, ambiente);
+  });
+
+/** O passo que o cartão pede agora, visto pelo próprio cartão e não pela listagem do quadro. */
+const avancar = (dados: Pick<typeof Acao.Type, "issue" | "pasta" | "rodada" | "estado">) =>
+  Effect.gen(function* () {
+    const config = yield* configuracao;
+    const projeto = yield* projetoDe(config, dados.pasta);
+    const registro = Option.getOrUndefined(yield* registroDe(dados.issue).get);
+    if (registro === undefined || registro.rodada !== dados.rodada) return;
+    const { coluna } = yield* lerCartao(dados.issue);
+    const issue = { ...dados.issue, state: { ...dados.issue.state, name: coluna } };
+    const { situacao, commit } = yield* situacaoDe(config, projeto, issue, registro);
+    const passo = proximoPasso(registro.estado as Estado, situacao, config);
+    if (passo !== "chamar-qa" && passo !== "validar-producao") return;
+    yield* executar({ ...dados, issue, passo, ...(commit === undefined ? {} : { commit }) });
+  });
+
+/** O vigia e o acompanhamento agem no mesmo cartão, e dois ao mesmo tempo comentariam em dobro. */
+const umPorVez = <A, E, R>(
+  issue: Issue,
+  corpo: import("../apps/server/src/workflows/api.ts").Effect.Effect<A, E, R>,
+) => within(`esteira/cartao/${issue.scope}#${issue.key}`, { limit: 1 }, corpo);
+
+const NOMES = { homologacao: "homologação", producao: "produção" } as const;
+const Visto = Schema.Struct({
+  estado: Schema.Literals(["publicada", "falhou", "sem-execucao", "encerrado"]),
+  url: Schema.NullOr(Schema.String),
+});
+
+/** Do merge ao ambiente no ar. O vigia continua como garantia de tudo que ele faz. */
+const publicacao: import("../apps/server/src/workflows/workflow.ts").WorkflowDefinition<
+  typeof Acompanhada.Type
+> = workflow(
+  "esteira-publicacao",
+  { version: 1, payload: Acompanhada },
+  Effect.fn(function* ({ issue, pasta, rodada, ambiente }) {
+    yield* title(`${issue.displayKey} ${issue.title} (${NOMES[ambiente]})`);
+    yield* subject(issue);
+    if (ambiente === "homologacao") {
+      yield* tags(["Aguardando merge"]);
+      const acordou = yield* wait("merge", { returns: Schema.String, timeout: "30 days" });
+      if (Option.isNone(acordou)) return yield* stop("O PR ficou sem merge.");
+    }
+    const estado = ambiente === "homologacao" ? "pr" : "homologacao";
+    let avisado = false;
+    for (let vez = 1; vez <= 200; vez++) {
+      const insistir = avisado ? 4 : 0;
+      yield* tags([`Publicando em ${NOMES[ambiente]}`]);
+      const visto = yield* step(
+        `publicacao-${vez}`,
+        { returns: Visto },
+        Effect.gen(function* () {
+          // Sem execução por este tempo, a publicação não começou, e a espera passa a ser longa.
+          let semExecucao = 0;
+          // O aviso do GitHub chega antes de a consulta dele mostrar a publicação nova.
+          let falhas = 0;
+          for (;;) {
+            const registro = Option.getOrUndefined(yield* registroDe(issue).get);
+            if (registro?.rodada !== rodada || registro.estado !== estado) {
+              return { estado: "encerrado" as const, url: null };
+            }
+            const config = yield* configuracao;
+            const projeto = yield* projetoDe(config, pasta);
+            const commit =
+              ambiente === "producao"
+                ? registro.commit
+                : (registro.acompanhado ??
+                  (yield* externo(() => lerPr(config.gh, registro.entrega?.prUrl ?? ""))).commit);
+            const andamento =
+              typeof commit === "string"
+                ? yield* externo(() =>
+                    andamentoDaPublicacao(config.gh, projeto, commit, projeto[ambiente]),
+                  )
+                : { estado: "sem-execucao" as const, url: null };
+            if (
+              andamento.estado === "publicada" ||
+              (andamento.estado === "falhou" && ++falhas > insistir)
+            ) {
+              return { estado: andamento.estado, url: andamento.url };
+            }
+            semExecucao = andamento.estado === "sem-execucao" ? semExecucao + 1 : 0;
+            if (semExecucao > 60) return { estado: "sem-execucao" as const, url: null };
+            yield* Effect.sleep("5 seconds");
+          }
+        }).pipe(
+          // O GitHub fora do ar não encerra o acompanhamento: a próxima vez olha de novo.
+          Effect.orElseSucceed(() => ({ estado: "sem-execucao" as const, url: null })),
+        ),
+      );
+      if (visto.estado === "encerrado") return;
+      if (visto.estado === "publicada") {
+        yield* umPorVez(
+          issue,
+          step.try(
+            `avancar-${vez}`,
+            { returns: Schema.Void },
+            avancar({ issue, pasta, rodada, estado }),
+          ),
+        );
+        return;
+      }
+      if (visto.estado === "falhou") {
+        yield* umPorVez(
+          issue,
+          step.try(
+            `avisar-falha-${vez}`,
+            { returns: Schema.Void },
+            comentar(
+              issue,
+              rodada,
+              ambiente === "producao" ? "falha na produção" : "falha na homologação",
+              `**A publicação em ${NOMES[ambiente]} falhou.** ${
+                visto.url === null ? "Veja o erro no GitHub Actions" : `Veja o erro: ${visto.url}`
+              }\n\nRode a publicação de novo: o cartão anda quando ela der certo.`,
+            ),
+          ),
+        );
+      }
+      yield* tags([visto.estado === "falhou" ? "Falha na publicação" : "Aguardando publicação"]);
+      // O nome começa como o de `sleep` para o quadro tratar como pausa, e não como espera pelo PR.
+      avisado = Option.isSome(
+        yield* wait(`sleep nova-publicacao-${vez}`, {
+          returns: Schema.String,
+          timeout: `${Math.min(vez, 30)} minutes`,
+          channel: `${pasta}/${ambiente}`,
+        }),
+      );
+    }
+  }),
+);
+
+const agir = (acoes: ReadonlyArray<typeof Acao.Type>) =>
+  Effect.gen(function* () {
+    const falhas: Array<string> = [];
+    for (const acao of acoes) {
+      // Uma falha fica para o próximo ciclo, que chega à mesma ação, e não segura os outros cartões.
+      const feita = yield* umPorVez(
+        acao.issue,
+        step.try(
+          `${acao.passo} ${acao.issue.scope}#${acao.issue.key}`,
+          { returns: Schema.Void },
+          executar(acao),
+        ),
+      );
+      if (feita.outcome === "failed") {
+        falhas.push(`${acao.issue.displayKey} ${acao.passo}: ${feita.reason}`);
+      }
+    }
+    return falhas;
   });
 
 const vigia = workflow(
   "esteira-vigia",
-  { version: 1, payload: Tick, triggers: [every("2 minutes")], concurrency: 1 },
+  { version: 1, payload: Tick, triggers: [every("1 minute")], concurrency: 1 },
   Effect.fn(function* () {
     const { acoes, avisos } = yield* step(
       "olhar",
@@ -712,35 +945,84 @@ const vigia = workflow(
         }),
       },
       Effect.gen(function* () {
-        const { config, avisos } = yield* configuracaoComAvisos;
-        const vistos = yield* Effect.forEach(config.projetos, (projeto) =>
-          olharProjeto(config, projeto).pipe(
-            Effect.catch((erro) =>
-              Effect.succeed({ acoes: [], avisos: [`${projeto.nome}: ${String(erro)}`] }),
+        let visto = yield* olharTudo;
+        // Entre um ciclo e outro o merge apareceria só depois de um minuto, quase a publicação toda.
+        for (let vez = 0; vez < 4 && visto.acoes.length === 0 && visto.abertos.length > 0; vez++) {
+          yield* Effect.sleep("10 seconds");
+          const { gh, abertos } = visto;
+          const mudou = yield* Effect.forEach(abertos, (url) =>
+            externo(() => lerPr(gh, url)).pipe(
+              Effect.map(({ estado }) => estado !== "aberto"),
+              Effect.orElseSucceed(() => false),
             ),
-          ),
-        );
-        return {
-          acoes: vistos.flatMap((visto) => visto.acoes),
-          avisos: [...avisos, ...vistos.flatMap((visto) => visto.avisos)],
-        };
+          );
+          if (mudou.includes(true)) visto = yield* olharTudo;
+        }
+        return { acoes: visto.acoes, avisos: visto.avisos };
       }),
     );
     if (acoes.length === 0) return yield* skip(avisos.join("\n") || "Nada a fazer.");
-    const falhas: Array<string> = [];
-    for (const acao of acoes) {
-      // Uma falha fica para o próximo ciclo, que chega à mesma ação, e não segura os outros cartões.
-      const feita = yield* step.try(
-        `${acao.passo} ${acao.issue.scope}#${acao.issue.key}`,
-        { returns: Schema.Void },
-        executar(acao),
-      );
-      if (feita.outcome === "failed") {
-        falhas.push(`${acao.issue.displayKey} ${acao.passo}: ${feita.reason}`);
-      }
-    }
-    return [...falhas, ...avisos];
+    return [...(yield* agir(acoes)), ...avisos];
   }),
 );
 
-export default [vigia, cartao];
+const AvisoDoGitHub = Schema.fromJsonString(
+  Schema.Struct({
+    action: Schema.optional(Schema.String),
+    repository: Schema.optional(Schema.Struct({ full_name: Schema.String })),
+    workflow_run: Schema.optional(Schema.Struct({ head_branch: Schema.NullOr(Schema.String) })),
+  }),
+);
+const lerAviso = Schema.decodeOption(AvisoDoGitHub);
+
+/**
+ * O GitHub avisa do merge e de cada publicação. O aviso só antecipa um olhar: nada do que ele diz
+ * decide um cartão, porque quem descobre o endereço pode inventar um.
+ */
+const aviso = workflow(
+  "esteira-github",
+  { version: 1, payload: WebhookRequest, triggers: [webhook("github")], concurrency: 1 },
+  Effect.fn(function* ({ headers, body }) {
+    const evento = headers["x-github-event"] ?? "";
+    const lido = Option.getOrUndefined(lerAviso(body));
+    const repo = lido?.repository?.full_name;
+    const mudouPublicacao = evento === "workflow_run";
+    if (
+      repo === undefined ||
+      !(mudouPublicacao || (evento === "pull_request" && lido?.action === "closed"))
+    ) {
+      return yield* skip("O aviso não muda nenhum cartão.");
+    }
+    yield* title(`${evento} ${lido?.action} ${repo}`);
+    const { acoes, avisos } = yield* step(
+      "olhar",
+      {
+        returns: Schema.Struct({
+          acoes: Schema.Array(Acao),
+          avisos: Schema.Array(Schema.String),
+        }),
+      },
+      Effect.gen(function* () {
+        const { projetos } = yield* configuracao;
+        const projeto = projetos.find((um) => igual(um.repo, repo));
+        if (projeto === undefined) {
+          return { acoes: [], avisos: ["O repositório não está na esteira."] };
+        }
+        if (mudouPublicacao) {
+          for (const ambiente of ["homologacao", "producao"] as const) {
+            if (projeto[ambiente].branch === lido?.workflow_run?.head_branch) {
+              yield* acordar(projeto.pasta, ambiente);
+            }
+          }
+          if (lido?.action !== "completed") return { acoes: [], avisos: [] };
+        }
+        const visto = yield* olharTudo;
+        return { acoes: visto.acoes, avisos: visto.avisos };
+      }),
+    );
+    if (acoes.length === 0) return yield* skip(avisos.join("\n") || "Nada a fazer.");
+    return [...(yield* agir(acoes)), ...avisos];
+  }),
+);
+
+export default [vigia, cartao, publicacao, aviso];

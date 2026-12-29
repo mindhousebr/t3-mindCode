@@ -1,9 +1,16 @@
+import { useAtomValue } from "@effect/atom-react";
+import {
+  workflowIssueActivity,
+  workflowIssueKey,
+  workflowIssueLink,
+} from "@t3tools/client-runtime/workflows";
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
 import {
   issueDisplayKey,
   kanbanCardPresentation,
 } from "@t3tools/client-runtime/issue-presentation";
-import { useGT, plural, part } from "gt-react-native";
+import { StackActions, useNavigation } from "@react-navigation/native";
+import { useGT, useMessages, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
 
@@ -11,6 +18,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ListRowLabel } from "../pull-requests/PullRequestListRow";
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import {
@@ -18,7 +26,45 @@ import {
   THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE,
   THREAD_LIST_SIDEBAR_ROW_STYLE,
 } from "../threads/thread-list-row-appearance";
+import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { serverEnvironment } from "../../state/server";
+import { WORKFLOW_TONE_CLASS } from "../workflows/WorkflowsScreen";
 import { issueStatus } from "./issuePresentation";
+
+/** What a workflow is doing with this card now. Reads the live runs itself, so only it redraws. */
+function KanbanCardActivity(props: { readonly item: EnvironmentIssueEntry }) {
+  const m = useMessages();
+  const navigation = useNavigation();
+  const runs = useAtomValue(serverEnvironment.workflowRunsByIssueLive(props.item.environmentId));
+  const node = runs.get(workflowIssueKey(props.item));
+  if (node === undefined) return null;
+  const { label, tone } = workflowIssueActivity(node, m);
+  const url = workflowIssueLink(node);
+  return (
+    <Pressable
+      accessibilityRole={url === null ? "button" : "link"}
+      hitSlop={8}
+      onPress={() => {
+        if (url !== null) return void tryOpenExternalUrl(url);
+        navigation.dispatch(
+          StackActions.push("WorkflowRun", {
+            environmentId: props.item.environmentId,
+            runId: node.run.runId,
+          }),
+        );
+      }}
+      className="flex-row items-center gap-1.5 self-start active:opacity-70"
+    >
+      {tone === "working" ? <AppActivityIndicator size="small" /> : null}
+      <Text
+        numberOfLines={1}
+        className={cn("shrink text-xs font-semibold", WORKFLOW_TONE_CLASS[tone])}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
 
 export const IssueListRow = memo(function IssueListRow(props: {
   readonly item: EnvironmentIssueEntry;
@@ -68,6 +114,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
         <Text numberOfLines={2} className={cn("text-sm font-semibold", foreground)}>
           {card.title}
         </Text>
+        <KanbanCardActivity item={item} />
         <View className="flex-row items-center gap-1 border-t border-border-subtle pt-2">
           <SymbolView name="bubble.left" size={14} tintColorClassName={status.tint} />
           <Text className={cn("text-xs", muted)}>{item.commentCount}</Text>

@@ -25,6 +25,11 @@ import {
   workflowRunRefreshKey,
   workflowRunChildren,
   workflowRunState,
+  workflowIssueActivity,
+  workflowIssueKey,
+  workflowIssueLink,
+  workflowIssueRevision,
+  workflowRunsByIssue,
   workflowOneLine,
   workflowSaidStart,
   workflowRunsAboutIssue,
@@ -479,6 +484,74 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine('Split on "." and "?" only. Tests pass.')).toBe(
       'Split on "." and "?" only.',
     );
+  });
+});
+
+describe("workflowRunsByIssue", () => {
+  const card = { tracker: IssueTrackerKind.make("kanban"), scope: "board", key: "3" };
+  const about = (runId: string, fields: Partial<WorkflowRun> = {}) =>
+    run(runId, {
+      subject: {
+        kind: "issue",
+        key: "board#3",
+        address: { projectId: "p1", ...card },
+        title: "Search",
+        url: null,
+      },
+      tags: ["Deploying"],
+      ...fields,
+    });
+  const activity = (runs: ReadonlyArray<WorkflowRun>) => {
+    const node = workflowRunsByIssue(runs, []).get(workflowIssueKey(card));
+    return node === undefined ? null : workflowIssueActivity(node);
+  };
+
+  it("names a card's newest unfinished run by its tag, or by what holds it", () => {
+    const ended = about("ended", { status: "completed", endedAt: at(9) });
+    expect(activity([ended, about("live"), about("older", { tags: ["Old"] })])).toEqual({
+      label: "Deploying",
+      tone: "working",
+    });
+    expect(activity([about("live", { status: "waiting", detail: "merge" })])).toEqual({
+      label: "Deploying",
+      tone: "quiet",
+    });
+    expect(activity([about("live", { status: "waiting", detail: "queue pool" })])?.label).toBe(
+      "Queued",
+    );
+    expect(activity([about("live", { status: "paused" })])?.label).toBe("Paused");
+    expect(activity([ended])).toBeNull();
+  });
+
+  it("leads to what the last finished run delivered only while waiting on a signal", () => {
+    const pr = "https://github.com/acme/app/pull/3";
+    const link = (detail: string, result: WorkflowRun["result"] = pr) => {
+      const node = workflowRunsByIssue(
+        [
+          about("live", { status: "waiting", detail }),
+          about("ended", { status: "completed", endedAt: at(9), result }),
+          about("older", { status: "completed", endedAt: at(5), result: `${pr}0` }),
+        ],
+        [],
+      ).get(workflowIssueKey(card));
+      return node === undefined ? null : workflowIssueLink(node);
+    };
+    expect(link("merge")).toBe(pr);
+    expect(link("agent turn")).toBeNull();
+    expect(link("sleep retry")).toBeNull();
+    expect(link("merge", "done")).toBeNull();
+  });
+
+  it("changes its revision when a step finishes and not on every update", () => {
+    const revision = (done: number, updatedAt: string) =>
+      workflowIssueRevision(
+        workflowRunsByIssue(
+          [about("live", { updatedAt, progress: { done, failed: 0, step: null } })],
+          [],
+        ),
+      );
+    expect(revision(1, at(1))).toBe(revision(1, at(2)));
+    expect(revision(1, at(1))).not.toBe(revision(2, at(1)));
   });
 });
 

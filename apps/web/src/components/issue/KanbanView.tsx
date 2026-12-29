@@ -20,16 +20,24 @@ import {
   CircleEllipsisIcon,
   CircleCheckIcon,
   ClipboardCheckIcon,
+  ExternalLinkIcon,
   MessageCircleIcon,
   SettingsIcon,
   UserIcon,
 } from "lucide-react";
 
 import { useAtomValue } from "@effect/atom-react";
+import {
+  workflowIssueActivity,
+  workflowIssueKey,
+  workflowIssueLink,
+  type WorkflowRunTone,
+} from "@t3tools/client-runtime/workflows";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useState, type DragEvent } from "react";
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { toastManager } from "../ui/toast";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
@@ -57,6 +65,51 @@ const stageIcons: Record<string, typeof CircleDotIcon> = {
   done: CircleCheckIcon,
   other: CircleEllipsisIcon,
 };
+
+const activityTone: Record<WorkflowRunTone, string> = {
+  input: "bg-warning/15 text-warning-foreground",
+  failed: "bg-destructive/10 text-destructive",
+  working: "bg-info/10 text-info-foreground",
+  quiet: "bg-muted text-muted-foreground",
+  done: "bg-muted text-muted-foreground",
+};
+
+/** What a workflow is doing with this card now. Reads the live runs itself, so only it redraws. */
+function KanbanCardActivity({ entry }: { entry: EnvironmentIssueEntry }) {
+  const resolve = useMessages();
+  const runs = useAtomValue(serverEnvironment.workflowRunsByIssueLive(entry.environmentId));
+  const node = runs.get(workflowIssueKey(entry));
+  if (node === undefined) return null;
+  const { label, tone } = workflowIssueActivity(node, resolve);
+  const url = workflowIssueLink(node);
+  const className = cn(
+    "relative z-10 mx-3 mb-3 inline-flex max-w-[calc(100%-1.5rem)] items-center gap-1.5 self-start rounded-full px-2 py-0.5 text-2xs font-semibold outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+    activityTone[tone],
+  );
+  const content = (
+    <>
+      {tone === "working" ? <Spinner size="xs" aria-hidden /> : null}
+      <span dir="auto" className="truncate">
+        {label}
+      </span>
+      {url === null ? null : <ExternalLinkIcon aria-hidden className="size-3 shrink-0" />}
+    </>
+  );
+  return url === null ? (
+    <Link
+      to="/workflows"
+      search={{ env: entry.environmentId, run: node.run.runId }}
+      draggable={false}
+      className={className}
+    >
+      {content}
+    </Link>
+  ) : (
+    <a href={url} target="_blank" rel="noopener noreferrer" draggable={false} className={className}>
+      {content}
+    </a>
+  );
+}
 
 interface CardActions {
   selected: EnvironmentIssueEntry | null;
@@ -88,8 +141,7 @@ function KanbanCard({
   const { priority, due } = entry.boardCard ?? {};
   const people = entry.assignees.map((person) => person.name ?? person.login).join(", ");
   return (
-    <button
-      type="button"
+    <div
       draggable={canMove && moving === null}
       data-card-url={entry.url}
       data-marker={marker}
@@ -101,52 +153,60 @@ function KanbanCard({
         onDrag(entry);
       }}
       onDragEnd={() => onDrag(null)}
-      aria-current={selected === entry || undefined}
-      onClick={() => onSelect(entry)}
+      data-current={selected === entry || undefined}
       onPointerEnter={() => onIntent(entry)}
       onPointerLeave={() => onIntent(null)}
       onFocus={() => onIntent(entry)}
       onBlur={() => onIntent(null)}
-      className="flex w-full shrink-0 cursor-pointer [&[draggable=true]]:cursor-grab data-dragging:opacity-50 relative before:absolute before:inset-x-0 before:h-1 before:bg-primary before:hidden data-[marker=before]:before:block data-[marker=after]:before:block data-[marker=before]:before:top-0 data-[marker=after]:before:bottom-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-left text-card-foreground outline-none [content-visibility:auto] [contain-intrinsic-block-size:153px] hover:border-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-current:border-primary"
+      className="flex w-full shrink-0 cursor-pointer [&[draggable=true]]:cursor-grab data-dragging:opacity-50 relative before:absolute before:inset-x-0 before:h-1 before:bg-primary before:hidden data-[marker=before]:before:block data-[marker=after]:before:block data-[marker=before]:before:top-0 data-[marker=after]:before:bottom-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-left text-card-foreground outline-none [content-visibility:auto] [contain-intrinsic-block-size:153px] hover:border-primary has-[>button:focus-visible]:ring-2 has-[>button:focus-visible]:ring-inset has-[>button:focus-visible]:ring-ring data-current:border-primary"
     >
-      <span className="flex w-full items-center gap-2.5 px-3 pt-3">
-        <span
-          aria-hidden
-          className="grid size-8 shrink-0 place-items-center rounded-lg text-2xs font-bold"
-          style={{
-            backgroundColor: `light-dark(oklch(90% 0.05 ${hue}), oklch(38% 0.055 ${hue}))`,
-            color: `light-dark(oklch(36% 0.08 ${hue}), oklch(92% 0.04 ${hue}))`,
-          }}
-        >
-          {initials}
-        </span>
-        <span className="min-w-0 flex-1 leading-snug">
-          <strong dir="auto" className="block truncate text-sm font-semibold">
-            {name}
-          </strong>
-          <span className="block truncate text-2xs text-muted-foreground">
-            {code} · <bdi>{entry.state.name}</bdi>
-          </span>
-        </span>
-        {priority === "urgent" || priority === "high" ? (
-          <span
-            className={cn(
-              "shrink-0 rounded-full px-2 py-0.5 text-2xs font-semibold",
-              priority === "urgent"
-                ? "bg-destructive/10 text-destructive"
-                : "bg-warning/15 text-warning-foreground",
-            )}
-          >
-            {priority === "urgent" ? gt`Urgent` : gt`High priority`}
-          </span>
-        ) : null}
-      </span>
-      <span
-        dir={textDirection(title)}
-        className="mt-2.5 mb-3 line-clamp-2 h-10 w-full px-3 text-start text-sm leading-5 font-semibold tracking-tight wrap-anywhere"
+      {/* Its hit area covers the whole card; the activity's own link sits above it. */}
+      <button
+        type="button"
+        aria-current={selected === entry || undefined}
+        onClick={() => onSelect(entry)}
+        className="w-full cursor-[inherit] text-start outline-none after:absolute after:inset-0"
       >
-        {title}
-      </span>
+        <span className="flex w-full items-center gap-2.5 px-3 pt-3">
+          <span
+            aria-hidden
+            className="grid size-8 shrink-0 place-items-center rounded-lg text-2xs font-bold"
+            style={{
+              backgroundColor: `light-dark(oklch(90% 0.05 ${hue}), oklch(38% 0.055 ${hue}))`,
+              color: `light-dark(oklch(36% 0.08 ${hue}), oklch(92% 0.04 ${hue}))`,
+            }}
+          >
+            {initials}
+          </span>
+          <span className="min-w-0 flex-1 leading-snug">
+            <strong dir="auto" className="block truncate text-sm font-semibold">
+              {name}
+            </strong>
+            <span className="block truncate text-2xs text-muted-foreground">
+              {code} · <bdi>{entry.state.name}</bdi>
+            </span>
+          </span>
+          {priority === "urgent" || priority === "high" ? (
+            <span
+              className={cn(
+                "shrink-0 rounded-full px-2 py-0.5 text-2xs font-semibold",
+                priority === "urgent"
+                  ? "bg-destructive/10 text-destructive"
+                  : "bg-warning/15 text-warning-foreground",
+              )}
+            >
+              {priority === "urgent" ? gt`Urgent` : gt`High priority`}
+            </span>
+          ) : null}
+        </span>
+        <span
+          dir={textDirection(title)}
+          className="mt-2.5 mb-3 line-clamp-2 h-10 w-full px-3 text-start text-sm leading-5 font-semibold tracking-tight wrap-anywhere"
+        >
+          {title}
+        </span>
+      </button>
+      <KanbanCardActivity entry={entry} />
       <span className="flex h-10.5 w-full items-center gap-2 border-t border-border pr-3 pl-3.5 text-xs font-medium text-muted-foreground">
         <MessageCircleIcon aria-hidden className="size-4" />
         <span className="tabular-nums">{entry.commentCount}</span>
@@ -171,7 +231,7 @@ function KanbanCard({
           </span>
         ) : null}
       </span>
-    </button>
+    </div>
   );
 }
 

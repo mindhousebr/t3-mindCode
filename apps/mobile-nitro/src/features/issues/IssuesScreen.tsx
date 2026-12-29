@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import {
   continueIssuePage,
   type EnvironmentIssueEntry,
@@ -23,6 +23,11 @@ import {
   kanbanCardPresentation,
 } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
+import {
+  workflowIssueActivity,
+  workflowIssueKey,
+  workflowIssueLink,
+} from "@t3tools/client-runtime/workflows";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -77,11 +82,15 @@ import { SavedViewsChip } from "../forge/SavedViews.tsx";
 import { toneColor } from "../pull-requests/pullRequestPresentation.ts";
 import { issueListFiltersAtom } from "./issueListFilters.ts";
 import { refreshIssueLists } from "./issueAccess.ts";
+import { openUrl } from "../../platform/native.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { issueStatus } from "./issuePresentation.ts";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
+import { workflowToneColor } from "../workflows/WorkflowStepCard.tsx";
 
 type Rows = {
   filters: { readonly node: ReactNode };
@@ -117,6 +126,36 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
     "\u0000",
   );
 
+/** What a workflow is doing with this card now. Reads the live runs itself, so only it redraws. */
+function KanbanCardActivity(props: { readonly entry: EnvironmentIssueEntry }) {
+  const theme = useTheme();
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const runs = useAtomValue(serverEnvironment.workflowRunsByIssueLive(props.entry.environmentId));
+  const node = runs.get(workflowIssueKey(props.entry));
+  if (node === undefined) return null;
+  const { label, tone } = workflowIssueActivity(node, m);
+  const url = workflowIssueLink(node);
+  return (
+    <Pressable
+      onPress={() => {
+        if (url !== null) return void openUrl(url);
+        navigation.push("WorkflowRun", {
+          environmentId: props.entry.environmentId,
+          runId: node.run.runId,
+          title: node.run.workflow,
+        });
+      }}
+      layout={{ flexDirection: "row", alignItems: "center", gap: 4, flexShrink: 1 }}
+    >
+      {tone === "working" ? <ActivityIndicator /> : null}
+      <Text fontSize={11} color={workflowToneColor(theme, tone)} numberOfLines={1}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
 /** apps/mobile's IssueListRow: state, author and key, title, two labels and the comment count. */
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
@@ -150,6 +189,7 @@ function IssueRow(props: Rows["issue"]) {
               marginLeft: 6,
             }}
           >
+            {card ? <KanbanCardActivity entry={entry} /> : null}
             <Icon name="bubble.left" size={12} color={theme.iconMuted} />
             <Text fontSize={11} color={theme.secondary}>
               {String(entry.commentCount)}
@@ -415,6 +455,15 @@ export function IssuesScreen() {
     )
     .map((environment) => ({ environmentId: environment.environmentId, input }));
   const list = useAtomValue(mergedIssueLists.atom(targets));
+  useAtomSubscribe(
+    serverEnvironment.workflowIssueRevisionAcross(
+      JSON.stringify(kanban ? targets.map((target) => target.environmentId) : []),
+    ),
+    () => {
+      if (list.awaitingFirstAnswer) return;
+      for (const target of targets) refreshIssueLists(target.environmentId);
+    },
+  );
   const returning = useAtomValue(appReturningAtom);
   // The pull-to-refresh spinner follows the reads it started.
   if (pulled && !list.isPending) setPulled(false);

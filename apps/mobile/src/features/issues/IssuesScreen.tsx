@@ -1,4 +1,4 @@
-import { useAtom, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
@@ -65,6 +65,7 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
+import { serverEnvironment } from "../../state/server";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
 import { issueListFiltersAtom, issueProjectFilterAtom, issueSearchQuery } from "./issueListFilters";
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews";
@@ -244,6 +245,15 @@ export function IssuesScreen(
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
+  useAtomSubscribe(
+    serverEnvironment.workflowIssueRevisionAcross(
+      JSON.stringify(kanban ? targets.map((target) => target.environmentId) : []),
+    ),
+    () => {
+      if (list.awaitingFirstAnswer) return;
+      for (const target of targets) refreshIssueLists(target.environmentId);
+    },
+  );
   const reconnecting =
     useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;
 

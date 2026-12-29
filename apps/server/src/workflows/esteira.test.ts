@@ -8,6 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -68,6 +69,12 @@ beforeAll(async () => {
      const enviado = readFileSync(envios, "utf8") !== "";
      const pedido = process.argv.slice(2).join(" ");
      const sha = pedido.includes("prod.yml") ? "p1" : "h1";
+     // "NA_TERCEIRA" é o merge que acontece com o vigia já olhando.
+     if (pedido.startsWith("pr view") && github.pr.state === "NA_TERCEIRA") {
+       const vistas = new URL("./vistas.txt", import.meta.url);
+       appendFileSync(vistas, "x");
+       github.pr.state = readFileSync(vistas, "utf8").length < 3 ? "OPEN" : "MERGED";
+     }
      if (pedido.includes("/merges")) {
        if (github.conflito) { console.error("gh: Merge conflict (HTTP 409)"); process.exit(1); }
        appendFileSync(envios, pedido + "\\n");
@@ -77,7 +84,8 @@ beforeAll(async () => {
        pedido.startsWith("pr view") ? github.pr
        : pedido.includes("/runs?") ? { workflow_runs: [
              { head_sha: "h1", event: "pull_request", conclusion: "success" },
-             { head_sha: sha, event: "push", conclusion: "failure" },
+             ...(github.publicando ? [{ head_sha: sha, event: "push", conclusion: null }] : []),
+             { head_sha: sha, event: "push", conclusion: "failure", html_url: "https://github.com/me/app/actions/runs/7" },
              ...(github.publicados.includes(sha) ? [{ head_sha: sha, event: "push", conclusion: "success" }] : []),
            ] }
        : pedido.endsWith("...main") ? { status: enviado ? "ahead" : "diverged" }
@@ -114,13 +122,19 @@ afterAll(() => {
 });
 
 const cenario = (respostas: Array<Partial<AgentResult>>) => {
-  const github = (publicados: ReadonlyArray<string>, state = "MERGED", conflito = false) =>
+  const github = (
+    publicados: ReadonlyArray<string>,
+    state = "MERGED",
+    conflito = false,
+    publicando = false,
+  ) =>
     NodeFS.writeFileSync(
       NodePath.join(pasta, "github.json"),
       JSON.stringify({
         pr: { state, baseRefName: "develop", mergeCommit: { oid: "c1" } },
         publicados,
         conflito,
+        publicando,
       }),
     );
   github([], "OPEN");
@@ -265,7 +279,10 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
       );
       // Sem a agenda, só anda o ciclo que o teste pede.
       const motor = WorkflowEngine.layer(
-        definicoes.map((definicao) => ({ ...definicao, triggers: [] })),
+        definicoes.map((definicao) => ({
+          ...definicao,
+          triggers: definicao.triggers.filter(({ kind }) => kind === "webhook"),
+        })),
       ).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agentes)),
         Layer.provide(Layer.succeed(WorkflowForge, forge)),
@@ -537,6 +554,163 @@ it.effect("a sessão que falha avisa no cartão e não tenta sem fim", () => {
       assert.lengthOf(quadro.turnos, 1);
       assert.equal(quadro.coluna, "Em desenvolvimento");
       assert.include(quadro.comentarios[0]!.corpo, "parou nesta demanda");
+    }),
+  );
+});
+
+const acompanhamentos = Effect.gen(function* () {
+  const todas = yield* (yield* Workflows.Workflows).list();
+  return todas.filter((run) => run.workflow === "esteira-publicacao");
+});
+const comEtiqueta = (runId: string, etiqueta: string) =>
+  Effect.flatMap(Workflows.Workflows, (workflows) =>
+    workflows.waitFor(runId, (run) => run.tags?.[0] === etiqueta),
+  );
+
+it.effect("move o cartão assim que a publicação termina, sem outro ciclo do vigia", () => {
+  const { quadro, github, rodar, ciclo } = cenario([{ output: pronto }]);
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const workflows = yield* Workflows.Workflows;
+      const [run] = yield* acompanhamentos;
+      const esperando = yield* workflows.waitFor(run!.runId, (visto) => visto.status === "waiting");
+      assert.deepStrictEqual(esperando.tags, ["Aguardando merge"]);
+
+      github([], "MERGED", false, true);
+      yield* ciclo;
+      yield* comEtiqueta(run!.runId, "Publicando em homologação");
+      assert.equal(quadro.coluna, "Em desenvolvimento");
+      github(["h1"]);
+      yield* workflows.waitFor(run!.runId, (visto) => visto.status === "completed");
+      assert.equal(quadro.coluna, "Em teste");
+
+      quadro.coluna = "Para produção";
+      github(["h1"], "MERGED", false, true);
+      yield* ciclo;
+      const producao = (yield* acompanhamentos).find(({ runId }) => runId !== run!.runId)!;
+      yield* comEtiqueta(producao.runId, "Publicando em produção");
+      github(["h1", "p1"]);
+      yield* workflows.waitFor(producao.runId, (visto) => visto.status === "completed");
+      assert.equal(quadro.coluna, "Validar em produção");
+      assert.deepStrictEqual(quadro.movimentos, [
+        "Em desenvolvimento",
+        "Em teste",
+        "Validar em produção",
+      ]);
+    }),
+  );
+});
+
+it.effect("percebe no mesmo ciclo o merge feito enquanto o vigia olha", () => {
+  const { github, rodar, ciclo } = cenario([{ output: pronto }]);
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const [run] = yield* acompanhamentos;
+      github([], "NA_TERCEIRA", false, true);
+      yield* ciclo;
+      yield* comEtiqueta(run!.runId, "Publicando em homologação");
+    }),
+  );
+});
+
+it.effect(
+  "o aviso do GitHub leva o cartão adiante sem o vigia, e o de fora não mexe em nada",
+  () => {
+    const { quadro, github, rodar, ciclo } = cenario([{ output: pronto }]);
+    return rodar(
+      Effect.gen(function* () {
+        yield* ciclo;
+        const workflows = yield* Workflows.Workflows;
+        const [run] = yield* acompanhamentos;
+        const [hook] = yield* workflows.hooks;
+        const [, , , hookId, token] = hook!.path.split("/");
+        let entrega = 0;
+        const avisar = (evento: string, action: string, repo = "me/app", head_branch = "develop") =>
+          Effect.gen(function* () {
+            const iniciado = Option.getOrThrow(
+              yield* workflows.deliver({
+                hookId: decodeURIComponent(hookId!),
+                token: token!,
+                request: {
+                  method: "POST",
+                  headers: { "x-github-event": evento, "x-github-delivery": `${++entrega}` },
+                  query: "",
+                  body: JSON.stringify({
+                    action,
+                    repository: { full_name: repo },
+                    workflow_run: { head_branch },
+                  }),
+                },
+              }),
+            );
+            const visto = yield* workflows.waitFor(iniciado.runId, ({ status }) =>
+              ["completed", "skipped", "paused"].includes(status),
+            );
+            return visto.status;
+          });
+
+        github([], "MERGED", false, true);
+        assert.equal(yield* avisar("ping", "closed"), "skipped");
+        assert.equal(yield* avisar("pull_request", "closed", "outro/repo"), "skipped");
+        assert.deepStrictEqual((yield* workflows.get(run!.runId)).run.tags, ["Aguardando merge"]);
+
+        assert.equal(yield* avisar("pull_request", "closed"), "completed");
+        yield* comEtiqueta(run!.runId, "Publicando em homologação");
+        // Rodar de novo uma publicação que falhou aparece na hora, e não depois da pausa de um minuto.
+        github([]);
+        yield* comEtiqueta(run!.runId, "Falha na publicação");
+        const falhou = yield* Clock.currentTimeMillis;
+        github([], "MERGED", false, true);
+        assert.equal(yield* avisar("workflow_run", "in_progress"), "skipped");
+        yield* comEtiqueta(run!.runId, "Publicando em homologação");
+        assert.isBelow((yield* Clock.currentTimeMillis) - falhou, 45_000);
+        github(["h1"]);
+        yield* avisar("workflow_run", "completed");
+        yield* workflows.waitFor(run!.runId, (visto) => visto.status === "completed");
+        assert.equal(quadro.coluna, "Em teste");
+        assert.deepStrictEqual(quadro.movimentos, ["Em desenvolvimento", "Em teste"]);
+      }),
+    );
+  },
+);
+
+it.effect("a publicação que falha avisa com o endereço e segue quando dá certo", () => {
+  const { quadro, github, rodar, ciclo } = cenario([{ output: pronto }]);
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const [run] = yield* acompanhamentos;
+      github([]);
+      yield* ciclo;
+      yield* comEtiqueta(run!.runId, "Falha na publicação");
+      assert.lengthOf(
+        quadro.comentarios.filter(({ corpo }) => corpo.includes("/actions/runs/7")),
+        1,
+      );
+      github(["h1"]);
+      yield* (yield* Workflows.Workflows).waitFor(
+        run!.runId,
+        (visto) => visto.status === "completed",
+      );
+      assert.equal(quadro.coluna, "Em teste");
+    }),
+  );
+});
+
+it.effect("devolver o cartão antes do merge encerra o acompanhamento da rodada", () => {
+  const { quadro, rodar, ciclo } = cenario([{ output: pronto }, { output: duvida }]);
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const [run] = yield* acompanhamentos;
+      quadro.coluna = "A fazer";
+      yield* ciclo;
+      yield* (yield* Workflows.Workflows).waitFor(
+        run!.runId,
+        (visto) => visto.status === "cancelled",
+      );
     }),
   );
 });
