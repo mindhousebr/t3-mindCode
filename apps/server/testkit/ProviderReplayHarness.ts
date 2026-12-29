@@ -269,6 +269,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
+  | RuntimePolicy.RuntimePolicyV2
   | ProviderSessionManager.ProviderSessionManagerV2,
   Error | Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
 > {
