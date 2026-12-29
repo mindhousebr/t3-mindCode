@@ -27,6 +27,7 @@ import {
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
 import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
+import { PlannerProtection, PlannerRoute } from "./planner.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
@@ -292,6 +293,13 @@ export const McpStartupFailure = Schema.Struct({
 export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
+  planner: Schema.optionalKey(
+    Schema.Struct({
+      route: PlannerRoute,
+      protection: PlannerProtection,
+      structuredQuestions: Schema.Boolean,
+    }),
+  ),
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,

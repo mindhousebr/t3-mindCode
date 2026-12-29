@@ -66,6 +66,7 @@ import {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
+import { PlannerProtection, PlannerRef, PlannerReview } from "./planner.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
@@ -626,6 +627,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  plannerReview: Schema.optionalKey(PlannerReview),
+  plannerProtection: Schema.optionalKey(PlannerProtection),
   branch: Schema.NullOr(GitRefName),
   worktreePath: Schema.NullOr(NonBlankString),
   linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
@@ -1886,6 +1889,20 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
 });
 export type OrchestrationV2UserInputQuestion = typeof OrchestrationV2UserInputQuestion.Type;
 
+export const PlannerReply = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("proposal"), markdown: NonBlankString }),
+  Schema.Struct({ kind: Schema.Literal("unchanged"), ref: PlannerRef }),
+  Schema.Struct({
+    kind: Schema.Literal("question"),
+    question: OrchestrationV2UserInputQuestion.mapFields((fields) => ({
+      ...fields,
+      options: Schema.Union([Schema.Tuple([]), fields.options.check(Schema.isBetweenLength(2, 3))]),
+      allowCustomAnswer: Schema.Literal(true),
+    })),
+  }),
+]);
+export type PlannerReply = typeof PlannerReply.Type;
+
 const OrchestrationV2PlanArtifactBaseFields = {
   id: PlanId,
   threadId: ThreadId,
@@ -1899,6 +1916,7 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2PlanArtifactBaseFields,
     kind: Schema.Literal("proposed_plan"),
+    revision: Schema.optionalKey(PositiveInt),
     markdown: Schema.String,
   }),
   Schema.Struct({
@@ -4007,6 +4025,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),
+    plannerProtection: Schema.optionalKey(PlannerProtection),
     commandId: CommandId,
     threadId: ThreadId,
     interactionMode: ProviderInteractionMode,
@@ -4026,6 +4045,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
+    plannerProtection: Schema.optionalKey(PlannerProtection),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
     guestMessageId: Schema.optional(GuestMessageId),
@@ -4684,6 +4704,7 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+  plannerProtection: Schema.optionalKey(PlannerProtection),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),

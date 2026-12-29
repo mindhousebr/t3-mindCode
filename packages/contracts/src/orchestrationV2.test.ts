@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -14,8 +15,12 @@ import {
   TrimmedNonEmptyString,
   TurnItemId,
 } from "./baseSchemas.ts";
+import { PlannerApprove } from "./planner.ts";
 import { ThreadTurnRepositoryDiff } from "./checkpointDiff.ts";
 import {
+  PlannerReply,
+  OrchestrationV2AppThread,
+  OrchestrationV2UserInputQuestion,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2CheckpointScopeJson,
@@ -34,6 +39,32 @@ import {
 
 const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
+const isApproval = Schema.is(PlannerApprove);
+const isReply = Schema.is(PlannerReply);
+const isNativeQuestion = Schema.is(OrchestrationV2UserInputQuestion);
+const decodeThread = Schema.decodeUnknownSync(OrchestrationV2AppThread);
+
+const legacyThreadWire = {
+  createdBy: "user",
+  creationSource: "web",
+  id: "thread-1",
+  projectId: "project-1",
+  title: "Thread",
+  providerInstanceId: "codex",
+  modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  activeProviderThreadId: null,
+  lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread-1" },
+  forkedFrom: null,
+  createdAt: DateTime.formatIso(now),
+  updatedAt: DateTime.formatIso(now),
+  archivedAt: null,
+  deletedAt: null,
+};
+
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
 const decodeOrchestrationV2ProviderThreadJson = Schema.decodeUnknownSync(
@@ -51,6 +82,41 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
 );
 
 describe("orchestration V2 contracts", () => {
+  it("planner preserves legacy threads and rejects incomplete approvals", () => {
+    const legacyThread = { ...legacyThreadWire, createdAt: now, updatedAt: now };
+    const approval = {
+      type: "planner.approve",
+      commandId: CommandId.make("command-1"),
+      threadId: ThreadId.make("thread-1"),
+      messageId: MessageId.make("msg-1"),
+      planId: PlanId.make("plan-1"),
+      revision: 1,
+    };
+    expect(decodeThread(legacyThread).plannerReview).toBeUndefined();
+    expect(isApproval(approval)).toBe(true);
+    expect(isApproval({ ...approval, revision: 0 })).toBe(false);
+    expect(isApproval({ ...approval, revision: undefined })).toBe(false);
+    expect(isReply({ kind: "proposal", markdown: "  " })).toBe(false);
+
+    const option = { label: "All", description: "Export every page" };
+    const question = {
+      id: "scope",
+      header: "Scope",
+      question: "Which pages?",
+      options: [option],
+      allowCustomAnswer: true,
+    };
+    expect(isNativeQuestion(question)).toBe(true);
+    expect(isReply({ kind: "question", question })).toBe(false);
+    expect(isReply({ kind: "question", question: { ...question, options: [] } })).toBe(true);
+    expect(
+      isReply({
+        kind: "question",
+        question: { ...question, options: [], allowCustomAnswer: false },
+      }),
+    ).toBe(false);
+  });
+
   it("preserves trailing spaces in picked repository paths", () => {
     const codec = Schema.toCodecJson(OrchestrationV2ThreadLaunchWorkspaceStrategy);
     const decode = Schema.decodeUnknownSync(codec);
@@ -144,26 +210,7 @@ describe("orchestration V2 contracts", () => {
       item: turnItem,
     });
     const projection = {
-      thread: {
-        createdBy: "user",
-        creationSource: "web",
-        id: "thread-1",
-        projectId: "project-1",
-        title: "Thread",
-        providerInstanceId: "codex",
-        modelSelection: { instanceId: "codex", model: "gpt-5-codex" },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        activeProviderThreadId: null,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "thread-1" },
-        forkedFrom: null,
-        createdAt: DateTime.formatIso(now),
-        updatedAt: DateTime.formatIso(now),
-        archivedAt: null,
-        deletedAt: null,
-      },
+      thread: legacyThreadWire,
       runs: [],
       attempts: [],
       nodes: [],
