@@ -184,6 +184,7 @@
     "./markdownFrontmatter": "./src/markdownFrontmatter.ts",
     "./markdownTaskList": "./src/markdownTaskList.ts",
     "./markdownListIndentation": "./src/markdownListIndentation.ts",
+    "./planner": "./src/planner.ts",
     "./proposedPlanText": "./src/proposedPlanText.ts",
     "./markdownWindowsPaths": "./src/markdownWindowsPaths.ts",
     "./generatedImageMarkdown": "./src/generatedImageMarkdown.ts",

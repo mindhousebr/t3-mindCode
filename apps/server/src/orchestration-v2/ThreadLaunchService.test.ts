@@ -354,7 +354,7 @@ it.live(
     ),
 );
 
-it.live("an agent's launch never starts work above the modes it asks for", () =>
+it.live("an agent or planning launch never starts work above the modes it asks for", () =>
   withGitRepo("launch-mode-ceiling-", ({ repo }) => {
     const fixture = makeLaunchFixture({ workspaceRoot: repo });
     return Effect.gen(function* () {
@@ -380,6 +380,20 @@ it.live("an agent's launch never starts work above the modes it asks for", () =>
       if (failed._tag === "ThreadLaunchError") {
         assert.equal(failed.operation, "dispatch-message");
       }
+      const staleDraft = yield* launches
+        .launch({
+          ...launchInput({
+            command: "command:launch:old-plan",
+            thread: "thread:narrowed",
+            message: "Plan this",
+          }),
+          reuseExistingThread: true,
+          interactionMode: "plan",
+        })
+        .pipe(Effect.flip);
+      assert.equal(staleDraft._tag, "ThreadLaunchError");
+      if (staleDraft._tag === "ThreadLaunchError")
+        assert.equal(staleDraft.operation, "dispatch-message");
       const projection = yield* threads.getThreadProjection(created.threadId);
       assert.equal(projection.runs.length, 0);
       assert.equal(projection.messages.length, 0);

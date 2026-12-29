@@ -3909,6 +3909,9 @@ const layerWsRpc = (
                         modelSelection: input.modelSelection,
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
+                        ...(input.plannerProtection === undefined
+                          ? {}
+                          : { plannerProtection: input.plannerProtection }),
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
                         ...(input.initialMessage === undefined

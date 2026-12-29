@@ -295,7 +295,12 @@ import {
   queuedRunsInDeliveryOrder,
   steerQueuePosition,
 } from "./QueuedRunOrder.ts";
-import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
+import {
+  isRuntimePolicyAboveCeilingError,
+  plannerCapabilities,
+  resolvePlannerTurn,
+  RuntimePolicyV2,
+} from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
@@ -1137,6 +1142,9 @@ function threadCreateInitialMessage(
   const { workspaceStrategy, ...message } = command.initialMessage;
   return {
     ...message,
+    ...(command.plannerProtection === undefined
+      ? {}
+      : { plannerProtection: command.plannerProtection }),
     type: "message.dispatch",
     commandId: command.commandId,
     threadId: command.threadId,
@@ -5318,6 +5326,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    if (command.interactionMode === "plan" && command.initialMessage === undefined) {
+      yield* plannerCapabilities(providerAdapters, command.modelSelection.instanceId).pipe(
+        mapDispatchError(command),
+      );
+    }
     // Clients hide groups while the setting is off. A thread one still asks to group starts ungrouped.
     const group =
       command.group !== undefined &&
@@ -5335,6 +5348,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection: command.modelSelection,
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
+      ...(command.interactionMode === "plan" && command.plannerProtection === "advisory"
+        ? { plannerProtection: command.plannerProtection }
+        : {}),
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
@@ -6268,7 +6284,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
+    if (command.type === "thread.interaction-mode.set" && command.interactionMode === "plan") {
+      yield* plannerCapabilities(providerAdapters, thread.modelSelection.instanceId).pipe(
+        mapDispatchError(command),
+      );
+    }
     if (command.type === "thread.model-selection.set" || command.type === "provider.switch") {
+      if (thread.interactionMode === "plan") {
+        yield* plannerCapabilities(providerAdapters, command.modelSelection.instanceId).pipe(
+          mapDispatchError(command),
+        );
+      }
       yield* providerAdapters.get(command.modelSelection.instanceId).pipe(
         Effect.mapError(
           (cause) =>
@@ -7131,8 +7157,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : thread;
         case "thread.runtime-mode.set":
           return { ...thread, runtimeMode: command.runtimeMode, updatedAt: now };
-        case "thread.interaction-mode.set":
-          return { ...thread, interactionMode: command.interactionMode, updatedAt: now };
+        case "thread.interaction-mode.set": {
+          const { plannerProtection: _previousProtection, ...base } = thread;
+          return {
+            ...base,
+            interactionMode: command.interactionMode,
+            ...(command.interactionMode === "plan" && command.plannerProtection === "advisory"
+              ? { plannerProtection: command.plannerProtection }
+              : {}),
+            updatedAt: now,
+          };
+        }
         case "thread.model-selection.set":
         case "provider.switch":
           return {
@@ -9470,7 +9505,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       projection = applyToProjection(projection, event);
     }
-    const threadBeforeRun = yield* threadWithLastResult(projection, command);
+    let threadBeforeRun = yield* threadWithLastResult(projection, command);
+    if (threadBeforeRun.interactionMode === "plan" || command.plannerProtection !== undefined) {
+      const policy = yield* runtimePolicy
+        .resolve({
+          thread: threadBeforeRun,
+          modelSelection: destination,
+          includeWorkspace: false,
+        })
+        .pipe(mapDispatchError(command));
+      const shown =
+        command.plannerProtection ??
+        (command.creationSource === "server" ||
+        command.creationSource === "provider" ||
+        command.steerFollowUpOfRunId !== undefined ||
+        options?.answeredRunId !== undefined
+          ? threadBeforeRun.plannerProtection
+          : undefined);
+      const planner = yield* resolvePlannerTurn(providerAdapters, destination, policy, shown).pipe(
+        mapDispatchError(command),
+      );
+      const plannerProtection = planner.protection;
+      if (plannerProtection !== threadBeforeRun.plannerProtection) {
+        threadBeforeRun = { ...threadBeforeRun, plannerProtection };
+      }
+    }
+    // A later send can acknowledge a different policy before this run leaves the queue.
+    const plannerGrant =
+      threadBeforeRun.interactionMode === "plan" && threadBeforeRun.plannerProtection !== undefined
+        ? { plannerProtection: threadBeforeRun.plannerProtection }
+        : {};
     if (threadBeforeRun !== projection.thread) {
       const event = yield* emit(
         events,
@@ -10406,6 +10470,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.findLast((candidate) => candidate.userMessageId === command.messageId);
       const run: OrchestrationV2Run = {
         id: runId,
+        ...plannerGrant,
         threadId: command.threadId,
         ordinal,
         providerInstanceId: modelSelection.instanceId,
@@ -10866,6 +10931,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
       const run: OrchestrationV2Run = {
         id: runId,
+        ...plannerGrant,
         threadId: command.threadId,
         ordinal,
         providerInstanceId: modelSelection.instanceId,

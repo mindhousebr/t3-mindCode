@@ -113,6 +113,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import {
   ContextHandoffBackgroundWorkError,
   knownProviderFailureMessage,
@@ -487,6 +488,7 @@ export const layer: Layer.Layer<
   | ProviderAuthService.ProviderAuthService
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
+  | ProviderAdapterRegistry.ProviderAdapterRegistryV2
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
   | TurnItemPositionStore.TurnItemPositionStoreV2
@@ -511,6 +513,7 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const worktreeRestore = yield* ThreadWorktreeRestore;
@@ -1681,7 +1684,30 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      let resolvedRuntimePolicy = resolvedPolicy.success;
+      if (projection.thread.interactionMode === "plan" || run.plannerProtection !== undefined) {
+        const planner = yield* Effect.result(
+          RuntimePolicy.resolvePlannerTurn(
+            adapters,
+            run.modelSelection,
+            resolvedRuntimePolicy,
+            run.plannerProtection,
+          ),
+        );
+        if (planner._tag === "Failure") {
+          yield* settleStartFailure({
+            signal: "planner-policy",
+            title: "Planning paused",
+            code: `planner-${planner.failure.reason}`,
+            error: planner.failure,
+            message: planner.failure.message,
+          });
+          return;
+        }
+        if (planner.success.route === "skill") {
+          resolvedRuntimePolicy = { ...resolvedRuntimePolicy, interactionMode: "default" };
+        }
+      }
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,
@@ -3614,6 +3640,7 @@ export const layer: Layer.Layer<
       };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
+          turnInput = { ...turnInput, runtimePolicy: resolvedRuntimePolicy };
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
@@ -4069,7 +4096,7 @@ export const layer: Layer.Layer<
             : { senderThreadId: message.senderThreadId }),
         },
         modelSelection: run.modelSelection,
-        runtimePolicy: resolvedRuntimePolicy,
+        runtimePolicy: resolvedPolicy.success,
       });
       return launch.pipe(
         Effect.ensuring(

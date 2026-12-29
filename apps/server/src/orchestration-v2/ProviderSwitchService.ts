@@ -63,20 +63,7 @@ export const layer: Layer.Layer<
           const current = projection.thread.modelSelection;
           const instanceChanged = current.instanceId !== targetModelSelection.instanceId;
           const getMetadata = (instanceId: typeof current.instanceId) =>
-            adapters.getMetadata !== undefined
-              ? adapters.getMetadata(instanceId)
-              : adapters.get(instanceId).pipe(
-                  Effect.flatMap((adapter) =>
-                    adapter.getCapabilities().pipe(
-                      Effect.map((capabilities) => ({
-                        driver: adapter.driver,
-                        continuationKey: `${adapter.driver}:instance:${instanceId}`,
-                        enabled: true,
-                        capabilities,
-                      })),
-                    ),
-                  ),
-                );
+            ProviderAdapterRegistry.readMetadata(adapters, instanceId);
           const currentInstance = yield* Effect.option(getMetadata(current.instanceId));
           const targetInstance = yield* Effect.option(getMetadata(targetModelSelection.instanceId));
           const targetAdapter = yield* Effect.option(adapters.get(targetModelSelection.instanceId));

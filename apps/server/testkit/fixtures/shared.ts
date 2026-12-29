@@ -480,6 +480,9 @@ export function materializeFixtureInput(input: {
         readonly advanceClockAfter?: boolean;
       } = {},
     ) => {
+      if (command.type === "message.dispatch" && input.fixtureInput.interactionMode === "plan") {
+        command = { ...command, plannerProtection: "advisory" };
+      }
       commands.push(command);
       steps.push({
         type: "dispatch",

@@ -932,6 +932,17 @@ const codexTurnPermissions = Effect.fnUntraced(function* (
     runtimePolicy.sandboxPolicy === undefined
       ? runtimeModeDefaults.sandboxPolicy
       : yield* decodeTurnSandboxPolicy(runtimePolicy.sandboxPolicy);
+  // The local sandbox cannot certify writes through MCP servers or installed apps on any platform.
+  if (runtimePolicy.interactionMode === "plan" && runtimePolicy.plannerSandboxAllowed !== false) {
+    return {
+      approvalPolicy: "never",
+      approvalsReviewer: "user",
+      sandboxPolicy: {
+        ...(baseSandboxPolicy?.type === "readOnly" ? baseSandboxPolicy : { type: "readOnly" }),
+        networkAccess: false,
+      },
+    } as const;
+  }
   const extraRoots = runtimePolicy.workspace?.extraRoots ?? [];
   const sandboxPolicy =
     baseSandboxPolicy?.type === "workspaceWrite" && extraRoots.length > 0
@@ -7541,6 +7552,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            if (context.input.runtimePolicy.interactionMode === "plan") {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             // T3's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
             if (
@@ -7624,6 +7640,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            if (context.input.runtimePolicy.interactionMode === "plan") {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
+            }
             const allowance = sessionAllowance(payload.threadId, context);
             if (allowance.has("file-change")) {
               return {
@@ -7698,6 +7719,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
             }
 
+            if (context.input.runtimePolicy.interactionMode === "plan") {
+              return {
+                permissions: {},
+                scope: "turn",
+              } satisfies CodexSchema.PermissionsRequestApprovalResponse;
+            }
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
             const artifacts = yield* buildApprovalRequestArtifacts({
               context,
@@ -7785,6 +7812,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (
               ownRequest === undefined &&
+              context.input.runtimePolicy.interactionMode !== "plan" &&
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
               return acceptance;
@@ -7920,6 +7948,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            if (context.input.runtimePolicy.interactionMode === "plan") {
+              return { decision: approvalDecisionToLegacyReviewDecision("decline") };
+            }
             const allowance = sessionAllowance(payload.conversationId, context);
             if (allowance.has("command")) {
               return {
@@ -7993,6 +8024,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 `No active Codex turn context for apply patch approval thread ${payload.conversationId}.`,
                 payload,
               );
+            }
+            if (context.input.runtimePolicy.interactionMode === "plan") {
+              return { decision: approvalDecisionToLegacyReviewDecision("decline") };
             }
             const allowance = sessionAllowance(payload.conversationId, context);
             if (allowance.has("file-change")) {

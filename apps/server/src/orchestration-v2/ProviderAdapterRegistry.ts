@@ -63,6 +63,20 @@ export class ProviderAdapterRegistryV2 extends Context.Service<
   ProviderAdapterRegistryV2Shape
 >()("t3/orchestration-v2/ProviderAdapterRegistry/ProviderAdapterRegistryV2") {}
 
+export const readMetadata = Effect.fn("ProviderAdapterRegistry.readMetadata")(function* (
+  adapters: ProviderAdapterRegistryV2Shape,
+  instanceId: ProviderInstanceId,
+) {
+  if (adapters.getMetadata) return yield* adapters.getMetadata(instanceId);
+  const adapter = yield* adapters.get(instanceId);
+  return {
+    driver: adapter.driver,
+    continuationKey: `${adapter.driver}:instance:${instanceId}`,
+    enabled: true,
+    capabilities: yield* adapter.getCapabilities(),
+  };
+});
+
 export const layerFromProviderInstanceRegistry: Layer.Layer<
   ProviderAdapterRegistryV2,
   never,

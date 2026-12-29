@@ -129,6 +129,8 @@ export const makeLazyProviderAdapter = Effect.fn("ProviderAdapter.makeLazy")(fun
     ...(options.requiresInstallationWhileRunning && { requiresInstallationWhileRunning: true }),
     ...(options.retired === undefined ? {} : { retired: options.retired }),
     // Once loaded, the adapter is authoritative: it can learn capabilities from the live runtime.
+    canEnforcePlannerReadOnly: (model, policy) =>
+      loaded?.canEnforcePlannerReadOnly?.(model, policy) ?? false,
     getCapabilities: Effect.fn("ProviderAdapter.lazyGetCapabilities")(function* () {
       if (loaded !== undefined) return yield* loaded.getCapabilities();
       if (options.getCapabilities !== undefined) return yield* options.getCapabilities();

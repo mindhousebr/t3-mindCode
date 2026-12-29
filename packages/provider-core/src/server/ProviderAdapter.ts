@@ -73,6 +73,7 @@ export type ProviderAdapterRuntimeWorkspace = typeof ProviderAdapterRuntimeWorks
 export const ProviderAdapterRuntimePolicy = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  plannerSandboxAllowed: Schema.optionalKey(Schema.Boolean),
   cwd: Schema.NullOr(Schema.String),
   approvalPolicy: Schema.optional(Schema.Unknown),
   sandboxPolicy: Schema.optional(Schema.Unknown),
@@ -1210,6 +1211,11 @@ export class ProviderAdapter extends Context.Service<
     readonly preload?: Effect.Effect<void>;
     /** Captured before opening each runtime. */
     readonly viewedIdlePolicy?: () => ViewedIdlePolicy;
+    /** Only true when the instance's platform, sandbox and every enabled tool (including MCP) prevent writes. */
+    readonly canEnforcePlannerReadOnly?: (
+      model: ModelSelection,
+      policy: ProviderAdapterRuntimePolicy,
+    ) => boolean;
     readonly getCapabilities: () => Effect.Effect<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterError

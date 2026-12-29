@@ -1063,6 +1063,59 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "a queued planning launch pauses before opening the provider if write protection is lost",
+  () => {
+    let protectedWorkspace = true;
+    let opened = false;
+    const layer = makeTestLayer(undefined, {
+      ...adapter,
+      canEnforcePlannerReadOnly: () => protectedWorkspace,
+      openSession: (input) => {
+        opened = true;
+        return adapter.openSession(input);
+      },
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("thread:planner-protection");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("launch-plan"),
+        threadId,
+        projectId: ProjectId.make("project:planner-protection"),
+        title: "Plan",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        plannerProtection: "advisory",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        initialMessage: {
+          messageId: MessageId.make("plan-request"),
+          text: "Plan a change",
+          attachments: [],
+        },
+      });
+      const accepted = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(accepted.thread.plannerProtection, "read-only");
+      assert.equal(accepted.runs[0]?.plannerProtection, "read-only");
+      protectedWorkspace = false;
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      const paused = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(opened, false);
+      assert.equal(paused.thread.interactionMode, "plan");
+      assert.equal(paused.runs[0]?.status, "failed");
+      assert.equal(
+        paused.turnItems.find((item) => item.type === "error")?.failure.code,
+        "planner-warning-required",
+      );
+    }).pipe(Effect.provide(layer));
+  },
+);
+
 it.effect("implements a proposed plan that the command projection leaves out", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1100,7 +1153,7 @@ it.effect("implements a proposed plan that the command projection leaves out", (
       },
     });
 
-    yield* orchestrator.dispatch({
+    const dispatch = {
       type: "message.dispatch",
       commandId: CommandId.make("implement-plan"),
       threadId,
@@ -1111,7 +1164,23 @@ it.effect("implements a proposed plan that the command projection leaves out", (
       dispatchMode: { type: "defer_start" },
       createdBy: "user",
       creationSource: "web",
-    });
+    } as const;
+    assert.isTrue(
+      yield* Effect.isFailure(
+        orchestrator.dispatch({ ...dispatch, commandId: CommandId.make("missing-warning") }),
+      ),
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(
+        orchestrator.dispatch({
+          ...dispatch,
+          commandId: CommandId.make("protection-changed"),
+          plannerProtection: "read-only",
+        }),
+      ),
+    );
+    yield* orchestrator.dispatch({ ...dispatch, plannerProtection: "advisory" });
+    assert.equal((yield* projections.getThread(threadId)).plannerProtection, "advisory");
 
     assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
   }).pipe(Effect.provide(layerTest)),

@@ -40,6 +40,7 @@ import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
 import * as ModelManifest from "./ModelManifest.ts";
 import { applyProviderCompatibility } from "./providerCompatibility.ts";
 import * as ServerConfig from "../config.ts";
+import { canDeliverPlanner, resolvePlannerPolicy } from "../orchestration-v2/PlannerPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
@@ -537,6 +538,21 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
   return provider.instanceId;
 };
 
+const withPlanner = Effect.fn("ProviderRegistry.withPlanner")(function* (
+  instance: ProviderInstance,
+  { planner: _cached, ...provider }: ServerProvider,
+): Effect.fn.Return<ServerProvider> {
+  if (!instance.enabled || !provider.enabled) return provider;
+  const caps = yield* Effect.suspend(() => instance.orchestrationAdapter.getCapabilities()).pipe(
+    Effect.orElseSucceed(() => undefined),
+    Effect.catchDefect(() => Effect.undefined),
+  );
+  // The catalog has no selected model, workspace or tool policy. Only a turn can certify those.
+  return caps && canDeliverPlanner(caps)
+    ? { ...provider, planner: resolvePlannerPolicy(caps, false) }
+    : provider;
+});
+
 // Rebuilt instances have new PubSubs; capture their fresh closures instead of a closed source.
 const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
   instanceId: instance.instanceId,
@@ -590,7 +606,11 @@ export const layer = Layer.effect(
 
     const bootInstances = yield* instanceRegistry.listInstances;
     const bootSources = bootInstances.map(buildSnapshotSource);
-    const fallbackProviders = yield* loadProviders(bootSources);
+    const fallbackProviders = yield* Effect.forEach(
+      yield* loadProviders(bootSources),
+      (provider, index) => withPlanner(bootInstances[index]!, provider),
+      { concurrency: "unbounded" },
+    );
     const fallbackByInstance = new Map<ProviderInstanceId, ServerProvider>();
     for (let index = 0; index < fallbackProviders.length; index++) {
       const provider = fallbackProviders[index];
@@ -643,7 +663,12 @@ export const layer = Layer.effect(
                   cachedDriver: cachedProvider.driver ?? null,
                 }).pipe(Effect.as(placeholder));
               }
-              return Effect.succeed(hydrateCachedProvider(correlation));
+              const { planner: _cached, ...hydrated } = hydrateCachedProvider(correlation);
+              return Effect.succeed(
+                fallbackProvider.planner
+                  ? { ...hydrated, planner: fallbackProvider.planner }
+                  : hydrated,
+              );
             }),
           );
         }),
@@ -701,6 +726,7 @@ export const layer = Layer.effect(
       const {
         workspaceSnapshots: _workspaceSnapshots,
         workspaceRescannedAt: _workspaceRescannedAt,
+        planner: _planner,
         ...machineProvider
       } = provider;
       yield* writeProviderStatusCache({ filePath, provider: machineProvider }).pipe(
@@ -847,7 +873,8 @@ export const layer = Layer.effect(
       provider: ServerProvider,
       source: SnapshotSource,
     ) {
-      const providers = yield* upsertProviders([provider], { source });
+      const next = yield* withPlanner(source.instance, provider);
+      const providers = yield* upsertProviders([next], { source });
       yield* refreshCompatibility;
       return providers;
     });

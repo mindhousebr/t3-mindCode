@@ -2,6 +2,8 @@ import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
+import { mustPausePlanner } from "@t3tools/shared/planner";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { isRuntimeModeAbove, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as Context from "effect/Context";
@@ -16,6 +18,74 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { canDeliverPlanner, resolvePlannerPolicy } from "./PlannerPolicy.ts";
+
+export class PlannerPolicyError extends Schema.TaggedError<PlannerPolicyError>()(
+  "PlannerPolicyError",
+  {
+    instanceId: ProviderInstanceId,
+    reason: Schema.Literals(["unavailable", "warning-required", "mode-changed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message() {
+    switch (this.reason) {
+      case "unavailable":
+        return "Planning is unavailable for this provider. Choose another provider or leave planning.";
+      case "warning-required":
+        return "This agent may still change files. Review the planning warning before sending again.";
+      case "mode-changed":
+        return "Planning ended. Review the conversation before sending again.";
+    }
+  }
+}
+
+export const plannerCapabilities = Effect.fn("RuntimePolicy.plannerCapabilities")(function* (
+  adapters: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape,
+  instanceId: ProviderInstanceId,
+) {
+  const { enabled, capabilities } = yield* ProviderAdapterRegistry.readMetadata(
+    adapters,
+    instanceId,
+  ).pipe(
+    Effect.mapError(
+      (cause) => new PlannerPolicyError({ instanceId, reason: "unavailable", cause }),
+    ),
+  );
+  if (!enabled || !canDeliverPlanner(capabilities)) {
+    return yield* new PlannerPolicyError({ instanceId, reason: "unavailable" });
+  }
+  return capabilities;
+});
+
+export const resolvePlannerTurn = Effect.fn("RuntimePolicy.resolvePlannerTurn")(function* (
+  adapters: ProviderAdapterRegistry.ProviderAdapterRegistryV2Shape,
+  model: ModelSelection,
+  policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+  shown: PlannerProtection | undefined,
+) {
+  const { instanceId } = model;
+  if (policy.interactionMode !== "plan") {
+    return yield* new PlannerPolicyError({ instanceId, reason: "mode-changed" });
+  }
+  const capabilities = yield* plannerCapabilities(adapters, instanceId);
+  const adapter = yield* adapters
+    .get(instanceId)
+    .pipe(
+      Effect.mapError(
+        (cause) => new PlannerPolicyError({ instanceId, reason: "unavailable", cause }),
+      ),
+    );
+  const planner = resolvePlannerPolicy(
+    capabilities,
+    adapter.canEnforcePlannerReadOnly?.(model, policy) === true,
+  );
+  if (mustPausePlanner(shown, planner.protection)) {
+    return yield* new PlannerPolicyError({ instanceId, reason: "warning-required" });
+  }
+  return planner;
+});
 
 export class RuntimePolicyResolveError extends Schema.TaggedError<RuntimePolicyResolveError>()(
   "RuntimePolicyResolveError",
@@ -181,6 +251,10 @@ export const layerFromProjectStore: Layer.Layer<
         const policy = {
           runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
           interactionMode: input.thread.interactionMode,
+          ...(input.thread.interactionMode === "plan" &&
+          supportedRuntimeModes?.includes("approval-required") === false
+            ? { plannerSandboxAllowed: false }
+            : {}),
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
         };

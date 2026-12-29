@@ -15,6 +15,7 @@ import {
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { GitCommandError } from "@t3tools/contracts/git";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -131,6 +132,7 @@ export interface ThreadLaunchInput {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
   readonly toolOverrides?: ThreadToolOverrides;
   /** The group a new thread starts in. */
   readonly group?: ThreadGroup;
@@ -1745,6 +1747,9 @@ const make = Effect.gen(function* () {
               modelSelection: input.modelSelection,
               runtimeMode: input.runtimeMode,
               interactionMode: input.interactionMode,
+              ...(input.plannerProtection === undefined
+                ? {}
+                : { plannerProtection: input.plannerProtection }),
               branch: initialBranch,
               worktreePath: initialWorktreePath,
               ...(input.reviewPullRequest === undefined
@@ -1807,6 +1812,9 @@ const make = Effect.gen(function* () {
             .dispatch({
               ...initialMessage,
               type: "message.dispatch",
+              ...(input.plannerProtection === undefined
+                ? {}
+                : { plannerProtection: input.plannerProtection }),
               commandId: messageCommandId,
               threadId,
               modelSelection: input.modelSelection,
@@ -1815,11 +1823,9 @@ const make = Effect.gen(function* () {
               creationSource: input.creationSource,
             })
             .pipe(
-              // An agent's launch can land on a thread that a replay, or a concurrent
-              // launch with the same key, created with broader modes. The orchestrator
-              // refuses the message under the thread's lock; the user's own clients
-              // launch into their own drafts, whatever modes those hold.
-              input.createdBy === "agent"
+              // A replay or reused draft can have broader modes. Recheck under the
+              // thread lock so a planning message can never become an ordinary send.
+              input.createdBy === "agent" || input.interactionMode === "plan"
                 ? Effect.provideService(DispatchModeLimit, {
                     runtimeMode: input.runtimeMode,
                     interactionMode: input.interactionMode,

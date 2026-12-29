@@ -1,6 +1,9 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
+import { CursorProviderCapabilities as grokCaps } from "@t3tools/provider-cursor/testing";
+import { PiProviderCapabilities as piCaps } from "@t3tools/provider-pi/server/capabilities";
+import { mustPausePlanner } from "@t3tools/shared/planner";
 import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -26,7 +29,22 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { resolvePlannerPolicy } from "./PlannerPolicy.ts";
 import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
+
+it("planner pauses on weaker protection and respects adapter capabilities", () => {
+  expect(resolvePlannerPolicy(grokCaps, false)).toEqual({
+    route: "native",
+    protection: "advisory",
+    structuredQuestions: false,
+  });
+  expect(resolvePlannerPolicy(piCaps, false).route).toBe("skill");
+  expect(resolvePlannerPolicy(piCaps, true).protection).toBe("read-only");
+  expect(mustPausePlanner("read-only", "advisory")).toBe(true);
+  expect(mustPausePlanner(undefined, "advisory")).toBe(true);
+  expect(mustPausePlanner("advisory", "advisory")).toBe(false);
+  expect(mustPausePlanner(undefined, "read-only")).toBe(false);
+});
 
 const projectId = ProjectId.make("project:runtime-policy");
 const providerInstanceId = ProviderInstanceId.make("codex");

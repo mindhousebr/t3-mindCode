@@ -255,6 +255,12 @@ describe("CodexAdapter runtime policy", () => {
               ...(hasT3Mcp === undefined ? {} : { hasT3Mcp }),
             });
 
+            if (interactionMode === "plan") {
+              assert.equal(params.sandboxPolicy?.type, "readOnly");
+              assert.equal(params.approvalPolicy, "never");
+            } else {
+              assert.equal(params.sandboxPolicy?.type, "dangerFullAccess");
+            }
             assert.deepEqual(params.collaborationMode, {
               mode: interactionMode,
               settings: {

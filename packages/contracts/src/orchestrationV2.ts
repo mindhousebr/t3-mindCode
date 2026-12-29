@@ -989,6 +989,7 @@ export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
+  plannerProtection: Schema.optionalKey(PlannerProtection),
   threadId: ThreadId,
   ordinal: PositiveInt,
   providerInstanceId: ProviderInstanceId,
@@ -3722,6 +3723,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
+    plannerProtection: Schema.optionalKey(PlannerProtection),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
     threadId: ThreadId,
