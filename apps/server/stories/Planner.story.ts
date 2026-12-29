@@ -14,6 +14,20 @@ const story = Story.make({
 });
 const protection = { plannerProtection: "advisory" } as const;
 
+it.effect("never resends an interrupted planning prompt after exit", () => {
+  const thread = Thread.ref("planner-interrupted");
+  return story(
+    Story.when(Thread.create(thread, { interactionMode: "plan" })),
+    Story.when(Thread.send(thread, "Plan a migration", protection)),
+    Story.turnStarts(thread),
+    Story.emit(Provider.turnInterrupted(thread, { promptDropped: true })),
+    Story.when(Thread.setInteractionMode(thread, "default")),
+    Story.when(Thread.continue(thread)),
+    Story.rejected("OrchestratorDispatchError", /no longer be resumed/),
+    Story.runs(thread, ["interrupted"]),
+  );
+});
+
 it.effect("planner starts exactly one implementation from the approved snapshot", () => {
   const t1 = Thread.ref("approval");
   const latest: PlannerRef = { planId: PlanId.make("pending"), revision: 1 };

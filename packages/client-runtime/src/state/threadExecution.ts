@@ -7,6 +7,7 @@ import {
   usageLimitRunPresentedAsLatest,
   usageLimitNoticeResetAt,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { runMatchesInteractionMode } from "@t3tools/shared/planner";
 import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_DISPLAY_NAMES, type ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -461,7 +462,13 @@ export function formatProviderSubagentStatus(
 export function deriveResumableRunId(
   projection: Pick<
     ThreadStructure,
-    "runs" | "turnItems" | "attempts" | "providerTurns" | "providerThreads" | "providerSessions"
+    | "thread"
+    | "runs"
+    | "turnItems"
+    | "attempts"
+    | "providerTurns"
+    | "providerThreads"
+    | "providerSessions"
   >,
   runtime: Pick<ThreadStructureRuntime, "lastErrorClass"> | null,
 ): RunId | null {
@@ -473,7 +480,7 @@ export function deriveResumableRunId(
       ((runtime?.lastErrorClass === "usage_limit" && failure?.class === "usage_limit") ||
         // The provider never saw the message; once the folder is restored or moved, resend it.
         failure?.code === WORKSPACE_MISSING_ERROR_CODE));
-  if (!resumable) return null;
+  if (!resumable || !runMatchesInteractionMode(run, projection.thread.interactionMode)) return null;
   // Without native resume the server can only resend a message the provider never received.
   if (
     runProviderSession(projection, run)?.capabilities.turns.supportsNativeResume === false &&

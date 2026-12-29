@@ -76,6 +76,17 @@ function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
 }
 
 describe("thread execution presentation", () => {
+  it("hides Resume when the interrupted run belongs to a different interaction mode", () => {
+    const stopped = run("stopped", 1, "interrupted");
+    const planning = { ...stopped, plannerProtection: "advisory" as const };
+    const thread = { ...v2Projection.thread, interactionMode: "plan" as const };
+    expect(deriveResumableRunId({ ...v2Projection, runs: [planning] }, null)).toBeNull();
+    expect(deriveResumableRunId({ ...v2Projection, thread, runs: [stopped] }, null)).toBeNull();
+    expect(deriveResumableRunId({ ...v2Projection, thread, runs: [planning] }, null)).toBe(
+      stopped.id,
+    );
+  });
+
   it("derives the current root failure without inheriting errors from children or previous runs", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
     const item = {

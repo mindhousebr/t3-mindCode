@@ -297,6 +297,7 @@ import {
   steerQueuePosition,
 } from "./QueuedRunOrder.ts";
 import { plannerQuestionId } from "./PlannerReview.ts";
+import { runMatchesInteractionMode } from "@t3tools/shared/planner";
 import {
   isRuntimePolicyAboveCeilingError,
   plannerCapabilities,
@@ -6466,6 +6467,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !Number.isFinite(resetMs) ||
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
+        !runMatchesInteractionMode(run, thread.interactionMode) ||
         resetAt !== command.limitRecovery.resetAt ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
@@ -7183,6 +7185,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...base,
             interactionMode: command.interactionMode,
+            ...(command.interactionMode !== thread.interactionMode &&
+            thread.limitRecovery?.autoResume
+              ? {
+                  limitRecovery: {
+                    ...thread.limitRecovery,
+                    autoResume: false,
+                    requestId: command.commandId,
+                  },
+                }
+              : {}),
             ...(command.interactionMode === "plan"
               ? { plannerReview: plannerReview ?? { phase: "discovering" as const } }
               : {}),
@@ -9312,6 +9324,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         source !== undefined && (yield* stopReachedRun(command, command.threadId, source.id));
       if (
         source === undefined ||
+        !runMatchesInteractionMode(source, projection.thread.interactionMode) ||
         command.dispatchMode.type !== "queue_after_active" ||
         !projection.messages.some(
           (message) => message.id === command.messageId && message.runId === source.id,
@@ -9399,6 +9412,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
+        !runMatchesInteractionMode(source, projection.thread.interactionMode) ||
         (source.status !== "interrupted" &&
           failure?.class !== "usage_limit" &&
           failure?.code !== WORKSPACE_MISSING_ERROR_CODE) ||
@@ -9420,6 +9434,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
+        !runMatchesInteractionMode(run, projection.thread.interactionMode) ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         !recovery?.autoResume ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
@@ -20382,7 +20397,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.metadata.update": {
         let continuation = metadataUpdateContinuation(command);
         if (command.continuation !== undefined) {
-          const { runs } = yield* loadProjectionForCommand(command, ["runs"], {
+          const { thread, runs } = yield* loadProjectionForCommand(command, ["runs"], {
             runStatuses: ["preparing", "starting", "running", "waiting"],
           });
           const run = runs[0];
@@ -20399,7 +20414,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.threadId,
             command.continuation.resumeRunId,
           );
-          if (stopped || run?.status !== "running" || run.providerThreadId === null) {
+          if (
+            stopped ||
+            run?.status !== "running" ||
+            run.providerThreadId === null ||
+            !runMatchesInteractionMode(run, thread.interactionMode)
+          ) {
             continuation = undefined;
           } else if (continuation !== undefined) {
             continuation = {

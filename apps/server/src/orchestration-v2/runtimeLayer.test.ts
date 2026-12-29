@@ -6498,6 +6498,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("shared application data plane", (
 it.layer(layerTest)("usage-limit recovery", (it) => {
   it.effect.each([
     "resume",
+    "exit-planning",
     "archive",
     "stop",
     "manual-snooze",
@@ -6524,7 +6525,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         title: "Limited thread",
         modelSelection,
         runtimeMode: "full-access",
-        interactionMode: "default",
+        interactionMode: scenario === "exit-planning" ? "plan" : "default",
         branch: null,
         worktreePath: null,
         createdBy: "user",
@@ -6535,6 +6536,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         commandId: CommandId.make(`recovery:message:${scenario}`),
         threadId,
         messageId: MessageId.make(`recovery:message:${scenario}`),
+        ...(scenario === "exit-planning" ? { plannerProtection: "advisory" as const } : {}),
         text: "Work on this.",
         attachments: [],
         dispatchMode: { type: "defer_start" },
@@ -6715,6 +6717,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         DateTime.toEpochMillis(yield* DateTime.now),
       );
       assert.isNotNull(resume);
+      if (scenario === "exit-planning") {
+        yield* orchestrator.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.make("exit-after-limit"),
+          threadId,
+          interactionMode: "default",
+        });
+      }
       if (scenario === "archive") {
         yield* orchestrator.dispatch({
           type: "thread.archive",
@@ -6735,6 +6745,18 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       const after = yield* orchestrator.getThreadProjection(threadId);
       const resumes = scenario === "resume" || scenario === "auto-settle";
       assert.lengthOf(after.runs, before.runs.length + (resumes ? 1 : 0));
+      if (scenario === "exit-planning") {
+        assert.isFalse(after.thread.limitRecovery?.autoResume);
+        assert.isNull(
+          limitRecoveryCommand(
+            (yield* orchestrator.getShellSnapshot()).threads.find(
+              (thread) => thread.id === threadId,
+            )!,
+            true,
+            Date.parse(resetAt),
+          ),
+        );
+      }
       if (resumes) {
         assert.equal(after.runs.at(-1)?.status, "starting");
       }

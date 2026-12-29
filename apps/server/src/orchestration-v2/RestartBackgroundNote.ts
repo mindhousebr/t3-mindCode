@@ -1,4 +1,5 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
+import { runMatchesInteractionMode } from "@t3tools/shared/planner";
 import type { MessageId, NodeId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   isDeliveredProviderTurn,
@@ -747,7 +748,7 @@ export function restartContinuationBlockReason(
   projection: {
     readonly thread: Pick<
       OrchestrationV2AppThread,
-      "archivedAt" | "deletedAt" | "settledOverride" | "snoozedUntil"
+      "archivedAt" | "deletedAt" | "settledOverride" | "snoozedUntil" | "interactionMode"
     >;
     readonly runtimeRequests: ReadonlyArray<
       Pick<
@@ -763,11 +764,12 @@ export function restartContinuationBlockReason(
     >;
     readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
   },
-  source: Pick<OrchestrationV2Run, "id" | "activeAttemptId" | "completedAt">,
+  source: Pick<OrchestrationV2Run, "id" | "activeAttemptId" | "completedAt" | "plannerProtection">,
   now: DateTime.Utc,
   settled: boolean,
 ) {
   const { thread } = projection;
+  if (!runMatchesInteractionMode(source, thread.interactionMode)) return "mode-changed";
   if (thread.archivedAt !== null) return "archived";
   if (thread.deletedAt !== null) return "deleted";
   if (thread.settledOverride === "settled") return "settled";
