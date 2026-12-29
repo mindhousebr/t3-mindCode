@@ -356,7 +356,11 @@ export const Thread = {
     }),
   }),
 
-  startQueued: (threadId: ThreadId, indexOrRunId: number | RunId = 0): CommandBuilder => ({
+  startQueued: (
+    threadId: ThreadId,
+    indexOrRunId: number | RunId = 0,
+    plannerProtection?: "advisory",
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `queued-run.start (${String(indexOrRunId)})`,
     threadId,
@@ -367,6 +371,7 @@ export const Thread = {
       );
       return {
         type: "queued-run.start" as const,
+        ...(plannerProtection === undefined ? {} : { plannerProtection }),
         commandId: ctx.nextCommandId("start-queued"),
         threadId: tid,
         runId,

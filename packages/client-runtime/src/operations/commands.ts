@@ -314,6 +314,7 @@ export interface MergeThreadBackInput extends CommandMetadata {
 
 export interface ResumeThreadQueueInput extends ThreadCommandInput {
   readonly runId?: RunId;
+  readonly plannerProtection?: "advisory";
 }
 
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
@@ -1432,7 +1433,11 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
     dispatch({
       ...(input.runId === undefined
         ? { type: "queue.resume" as const }
-        : { type: "queued-run.start" as const, runId: input.runId }),
+        : {
+            type: "queued-run.start" as const,
+            runId: input.runId,
+            ...(input.plannerProtection ? { plannerProtection: input.plannerProtection } : {}),
+          }),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
     }),

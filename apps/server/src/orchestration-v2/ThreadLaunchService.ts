@@ -1906,7 +1906,11 @@ const make = Effect.gen(function* () {
                 : retryStrategy;
           // The thread's link decides, as it does when preparation is retried: a request
           // that reuses a thread names none.
-          const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
+          const {
+            linkOrigin: _requestLinkOrigin,
+            initialMessage: requestedMessage,
+            ...preparation
+          } = input;
           // The accepted run's message says who asked, as it does when preparation is
           // retried: a request that repeats the launch may name someone else.
           const acceptedRun = current?.runs.find((run) => run.id === runId);
@@ -1935,6 +1939,9 @@ const make = Effect.gen(function* () {
           yield* schedulePreparation(
             {
               ...preparation,
+              ...(requestedMessage && !acceptedRun?.plannerConfirmationRequired
+                ? { initialMessage: requestedMessage }
+                : {}),
               commandId,
               ...askedBy,
               workspaceStrategy: preparationStrategy,
@@ -2055,7 +2062,7 @@ const make = Effect.gen(function* () {
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
-        ...(message === undefined
+        ...(message === undefined || run.plannerConfirmationRequired
           ? {}
           : {
               initialMessage: {

@@ -990,6 +990,7 @@ export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   plannerProtection: Schema.optionalKey(PlannerProtection),
+  plannerConfirmationRequired: Schema.optionalKey(Schema.Literal(true)),
   threadId: ThreadId,
   ordinal: PositiveInt,
   providerInstanceId: ProviderInstanceId,
@@ -4165,6 +4166,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.start"),
+    plannerProtection: Schema.optionalKey(Schema.Literal("advisory")),
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,

@@ -296,7 +296,7 @@ import {
   queuedRunsInDeliveryOrder,
   steerQueuePosition,
 } from "./QueuedRunOrder.ts";
-import { plannerQuestionId } from "./PlannerReview.ts";
+import { nextPlannerReview, plannerQuestionId } from "./PlannerReview.ts";
 import { runMatchesInteractionMode } from "@t3tools/shared/planner";
 import {
   isRuntimePolicyAboveCeilingError,
@@ -1388,7 +1388,10 @@ function nextQueuedRun(
   projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs" | "messages">,
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
-    (run) => run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run),
+    (run) =>
+      !run.plannerConfirmationRequired &&
+      run.queueHeld !== true &&
+      !pullRequestWatchWakeAwaitsRead(projection, run),
   );
 }
 
@@ -3343,7 +3346,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* readCommandProjection(threadId, recentRuns);
         storedQueuedRun = projection.runs.find((run) => run.id === runId);
       }
-      if (storedQueuedRun === undefined) {
+      if (storedQueuedRun === undefined || storedQueuedRun.plannerConfirmationRequired) {
         return;
       }
       const queuedMessage = projection.messages.find(
@@ -4463,7 +4466,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : yield* runsHeldByCompactionRestart(threadId, completed);
     const now = yield* DateTime.now;
     const released = held.filter(
-      (run) => unattended.has(run.userMessageId) || heldByRestart.includes(run.id),
+      (run) =>
+        !run.plannerConfirmationRequired &&
+        (unattended.has(run.userMessageId) || heldByRestart.includes(run.id)),
     );
     if (released.length === 0) return;
     yield* writeSystemEvents(
@@ -5355,7 +5360,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.interactionMode === "plan"
         ? { plannerReview: { phase: "discovering" as const } }
         : {}),
-      ...(command.interactionMode === "plan" && command.plannerProtection === "advisory"
+      ...(command.interactionMode === "plan" &&
+      command.creationSource !== "mcp" &&
+      command.plannerProtection === "advisory"
         ? { plannerProtection: command.plannerProtection }
         : {}),
       branch: command.branch,
@@ -6121,7 +6128,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .map((message) => message.id),
       );
       const automaticQueuedRuns = projection.runs.filter(
-        (run) => run.status === "queued" && automaticMessageIds.has(run.userMessageId),
+        (run) =>
+          run.status === "queued" &&
+          !run.plannerConfirmationRequired &&
+          automaticMessageIds.has(run.userMessageId),
       );
       const runningRunExists = projection.runs.some((run) =>
         ["preparing", "starting", "running", "waiting"].includes(run.status),
@@ -7346,6 +7356,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (command.type === "thread.pull-request.watch" && command.watching) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
+    }
+    if (
+      command.type === "thread.interaction-mode.set" &&
+      thread.interactionMode === "plan" &&
+      command.interactionMode === "default"
+    ) {
+      const requests = yield* projectionStore
+        .getHeldQueuedRuns(thread.id)
+        .pipe(mapDispatchError(command));
+      for (const run of requests) {
+        if (run.plannerConfirmationRequired) {
+          yield* dispatchQueuedRunCancel(
+            {
+              type: "queued-run.cancel",
+              commandId: command.commandId,
+              threadId: thread.id,
+              runId: run.id,
+            },
+            events,
+          );
+        }
+      }
     }
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
@@ -9595,6 +9627,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     }
     let threadBeforeRun = yield* threadWithLastResult(projection, command);
+    let needsPlannerConfirmation = false;
     if (threadBeforeRun.interactionMode === "plan" || command.plannerProtection !== undefined) {
       const policy = yield* runtimePolicy
         .resolve({
@@ -9611,17 +9644,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         options?.answeredRunId !== undefined
           ? threadBeforeRun.plannerProtection
           : undefined);
-      const planner = yield* resolvePlannerTurn(providerAdapters, destination, policy, shown).pipe(
+      const agentPrompt = command.creationSource === "mcp";
+      const planner = yield* resolvePlannerTurn(
+        providerAdapters,
+        destination,
+        policy,
+        agentPrompt ? undefined : shown,
+      ).pipe(
+        Effect.catchTags({
+          PlannerPolicyError: (error) =>
+            agentPrompt && error.reason === "warning-required"
+              ? Effect.succeed(null)
+              : Effect.fail(error),
+        }),
         mapDispatchError(command),
       );
-      const plannerProtection = planner.protection;
-      if (plannerProtection !== threadBeforeRun.plannerProtection) {
-        threadBeforeRun = { ...threadBeforeRun, plannerProtection };
+      if (planner === null) {
+        needsPlannerConfirmation = true;
+      } else if (planner.protection !== threadBeforeRun.plannerProtection) {
+        threadBeforeRun = { ...threadBeforeRun, plannerProtection: planner.protection };
       }
     }
     // A later send can acknowledge a different policy before this run leaves the queue.
-    const plannerGrant =
-      threadBeforeRun.interactionMode === "plan" && threadBeforeRun.plannerProtection !== undefined
+    const plannerGrant = needsPlannerConfirmation
+      ? { plannerConfirmationRequired: true as const }
+      : threadBeforeRun.interactionMode === "plan" &&
+          threadBeforeRun.plannerProtection !== undefined
         ? { plannerProtection: threadBeforeRun.plannerProtection }
         : {};
     if (threadBeforeRun !== projection.thread) {
@@ -9738,6 +9786,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         0 &&
       !hasTitleSetBeforeFirstMessage(projection.thread, command.titleSeed);
     if (
+      !needsPlannerConfirmation &&
       !isNativeMaintenanceCommand(command) &&
       (seedsUntitledThread ||
         (command.createdBy === "user" &&
@@ -9773,7 +9822,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     let modelSelection = command.modelSelection ?? projection.thread.modelSelection;
     // Native goal commands must not steer an existing turn.
-    const parsedGoalCommand = parseGoalCommand(command);
+    const parsedGoalCommand = needsPlannerConfirmation ? null : parseGoalCommand(command);
     const goalCommand =
       parsedGoalCommand === null ||
       (yield* goalDriverFor(command, modelSelection.instanceId)) === undefined
@@ -9781,9 +9830,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : parsedGoalCommand;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
-      goalCommand === null
-        ? resolveMessageDispatch(projection, command)
-        : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+      needsPlannerConfirmation && command.dispatchMode.type !== "defer_start"
+        ? { type: "queue_after_active" as const }
+        : goalCommand === null
+          ? resolveMessageDispatch(projection, command)
+          : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
     if (dispatchMode.type === "steer_active" && askingProviderThreadId !== undefined) {
       const targetRunId = dispatchMode.targetRunId;
       // A turn on another session cannot take the answer, so it waits for its own turn.
@@ -10303,7 +10354,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    const shouldQueue =
+      (needsPlannerConfirmation && dispatchMode.type !== "defer_start") ||
+      (queueBehindRun !== undefined && startsOrQueuesRun);
     if (options?.approvedPlan && (shouldQueue || dispatchMode.type !== "start_immediately")) {
       return yield* new OrchestratorCommandRejectedError({
         commandId: command.commandId,
@@ -10347,7 +10400,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !options?.preserveQueueHold &&
       startsOrQueuesRun &&
       !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+        ? projection.runs.filter(
+            (run) =>
+              run.status === "queued" && run.queueHeld === true && !run.plannerConfirmationRequired,
+          )
         : [];
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
@@ -10396,13 +10452,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queueProviderThread =
         activeProviderThread ??
         projection.providerThreads.find(
-          (candidate) => candidate.id === queueBehindRun.providerThreadId,
+          (candidate) => candidate.id === queueBehindRun?.providerThreadId,
         );
-      if (queueProviderThread === undefined) {
+      if (queueProviderThread === undefined && !needsPlannerConfirmation) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Active run ${queueBehindRun.id} has no provider thread for queued dispatch.`,
+          cause: `Thread ${command.threadId} has no provider thread for queued dispatch.`,
         });
       }
       const now = yield* DateTime.now;
@@ -10410,7 +10466,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const targetProviderThread = freshContext
         ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
+        : modelSelection.instanceId === queueProviderThread?.providerInstanceId
           ? queueProviderThread
           : rootProviderThreadsForProvider(
               projection,
@@ -10462,7 +10518,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
-        queueBehindRun.status === "preparing" || worktreeMissingRun !== undefined
+        needsPlannerConfirmation ||
+        queueBehindRun?.status === "preparing" ||
+        worktreeMissingRun !== undefined
           ? null
           : yield* resolveCheckpointCwd(projection.thread, modelSelection).pipe(
               Effect.flatMap((cwd) =>
@@ -10489,7 +10547,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
       const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
+        (candidate) =>
+          candidate.status === "queued" &&
+          candidate.queueHeld === true &&
+          !candidate.plannerConfirmationRequired,
       );
       // Card answers and fresh task occurrences must not inherit another message's hold.
       // Stop on the active turn still holds answers, scheduled runs and buffered wakes.
@@ -10534,7 +10595,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
-        ...(worktreeMissingRun !== undefined ||
+        ...(needsPlannerConfirmation ||
+        worktreeMissingRun !== undefined ||
         stoppedFollowUp ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
@@ -11087,14 +11149,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nativeItemRef: null,
         parentItemId: null,
         ordinal: yield* nextTurnItemOrdinal(projection),
-        status: "completed",
+        status: needsPlannerConfirmation ? "pending" : "completed",
         title: null,
-        startedAt: now,
-        completedAt: now,
+        startedAt: needsPlannerConfirmation ? null : now,
+        completedAt: needsPlannerConfirmation ? null : now,
         updatedAt: now,
         type: "user_message",
         messageId: command.messageId,
-        inputIntent: "turn_start",
+        inputIntent: needsPlannerConfirmation ? "queued_turn" : "turn_start",
         text: dispatchText,
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
@@ -11266,6 +11328,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
       }
       return;
+    }
+    if (needsPlannerConfirmation) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Finish the pending context transfer before launching this planning request.",
+      });
     }
     const sourceProjection =
       pendingForkTransfer === undefined
@@ -12494,6 +12563,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
+        ...(command.interactionMode === "plan"
+          ? { plannerReview: { phase: "discovering" as const } }
+          : {}),
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
       };
       const task: OrchestrationV2Subagent = {
@@ -15043,6 +15115,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.queuedRunId);
+    if (queuedRun?.plannerConfirmationRequired) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Review the planning warning and send this request separately.",
+      });
+    }
     if (queuedRun === undefined || queuedRun.status !== "queued") {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -15975,8 +16054,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: "starting" },
+        payload: state.run.plannerConfirmationRequired
+          ? {
+              ...state.run,
+              status: "queued",
+              queueHeld: true,
+              queuePosition: lastQueuePosition(state.run.ordinal),
+            }
+          : { ...state.run, status: "starting" },
       });
+      if (state.run.plannerConfirmationRequired) return;
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -16203,7 +16290,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
     for (const run of projection.runs) {
-      if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
+      if (
+        !preparationOwnsQueue ||
+        run.status !== "queued" ||
+        run.queueHeld !== true ||
+        run.plannerConfirmationRequired
+      )
+        continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -20592,7 +20685,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
-        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
+        const nextRun =
+          selectedRun ??
+          queuedRunsInDeliveryOrder(projection).find((run) => !run.plannerConfirmationRequired);
         const nextInstanceId =
           nextRun === undefined
             ? projection.thread.providerInstanceId
@@ -20614,9 +20709,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
+        let confirmed: OrchestrationV2Run | undefined;
+        if (selectedRun?.plannerConfirmationRequired) {
+          if (
+            command.type !== "queued-run.start" ||
+            command.plannerProtection !== "advisory" ||
+            !(yield* PlannerOperator) ||
+            thread.interactionMode !== "plan"
+          ) {
+            return yield* new OrchestratorCommandRejectedError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "A person must review this planning request before sending it.",
+            });
+          }
+          const modelSelection = queuedRunModelSelection(projection, selectedRun);
+          const policy = yield* runtimePolicy
+            .resolve({ thread, modelSelection, includeWorkspace: false })
+            .pipe(mapDispatchError(command));
+          const { protection: plannerProtection } = yield* resolvePlannerTurn(
+            providerAdapters,
+            modelSelection,
+            policy,
+            command.plannerProtection,
+          ).pipe(mapDispatchError(command));
+          const { plannerConfirmationRequired: _confirmed, ...run } = selectedRun;
+          const emitEvent = emit(events, command);
+          yield* emitEvent({
+            type: "thread.metadata-updated",
+            threadId: thread.id,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              plannerProtection,
+              plannerReview: nextPlannerReview(thread.plannerReview ?? { phase: "discovering" }, {
+                kind: "sent",
+                runId: run.id,
+              }),
+              updatedAt: now,
+            },
+          });
+          confirmed = { ...run, plannerProtection };
+        }
         // A turn-end capture can defer the start; the selected message stays next in line.
         const moved = selectedRun === undefined ? [] : moveQueuedRun(runs, selectedRun, "first");
         for (const run of queued) {
+          const updated = moved.find(({ id }) => id === run.id);
+          const release = confirmed ? run.id === confirmed.id : !run.plannerConfirmationRequired;
+          if (!release && !updated) continue;
+          const selected = run.id === confirmed?.id ? confirmed : run;
           yield* emit(
             events,
             command,
@@ -20626,10 +20767,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: run.id,
             providerInstanceId: run.providerInstanceId,
             occurredAt: now,
-            payload: { ...(moved.find(({ id }) => id === run.id) ?? run), queueHeld: false },
+            payload: {
+              ...selected,
+              ...(updated && { queuePosition: updated.queuePosition }),
+              ...(release && { queueHeld: false }),
+            },
           });
         }
-        if (queued.length === 0) {
+        if (nextRun === undefined) {
           yield* emit(
             events,
             command,

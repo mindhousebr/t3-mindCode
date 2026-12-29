@@ -235,10 +235,11 @@ export async function resumeQueue(ref: ThreadRef) {
 /** The queue sheet's Send now: starts the run when the thread is idle, else steers it in. */
 export function sendQueuedRunNow(ref: ThreadRef, runId: RunId) {
   const workflow = appAtomRegistry.get(environmentThreadDetails.queueWorkflowAtom(ref));
+  const entry = workflow?.queuedRuns.find(({ run }) => run.id === runId);
   if (workflow?.canSendNow) {
     return runAtomCommand(appAtomRegistry, threadEnvironment.resumeThreadQueue, {
       environmentId: ref.environmentId,
-      input: { threadId: ref.threadId, runId },
+      input: { threadId: ref.threadId, runId, ...entry?.plannerConfirmation },
     });
   }
   if (workflow?.activeRun && workflow.canPromoteToSteer) {

@@ -3339,6 +3339,7 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                     Effect.provideService(
                       PlannerOperator,
                       command.type === "planner.approve" ||
+                        command.type === "queued-run.start" ||
                         command.type === "thread.interaction-mode.set"
                         ? plannerOperator
                         : undefined,

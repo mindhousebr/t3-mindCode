@@ -1226,6 +1226,78 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a prepared MCP planning launch waits for confirmation before opening a session", () => {
+  const modes: string[] = [];
+  const layer = makeTestLayer(undefined, {
+    ...liveSessionAdapter,
+    openSession: (input) => {
+      modes.push(input.runtimePolicy.interactionMode);
+      return liveSessionAdapter.openSession(input).pipe(
+        Effect.map((session) => ({
+          ...session,
+          ensureThread: (thread) => Effect.succeed(thread.existingProviderThread!),
+          startTurn: (turn) =>
+            Effect.sync(() => {
+              modes.push(turn.runtimePolicy.interactionMode);
+            }),
+        })),
+      );
+    },
+  });
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const threadId = ThreadId.make("thread:planner-preparation");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("prepare-plan"),
+      threadId,
+      projectId: ProjectId.make("project:planner-preparation"),
+      title: "Plan",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+      branch: null,
+      worktreePath: null,
+      createdBy: "agent",
+      creationSource: "mcp",
+      initialMessage: {
+        messageId: MessageId.make("plan-request"),
+        text: "Plan a change",
+        attachments: [],
+        workspaceStrategy: { type: "root" },
+      },
+    });
+    const runId = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.id;
+    yield* orchestrator.dispatch({
+      type: "prepared-run.release",
+      commandId: CommandId.make("prepared"),
+      threadId,
+      runId,
+    });
+    yield* worker.drain();
+    const held = yield* orchestrator.getThreadProjection(threadId);
+    assert.deepEqual(modes, []);
+    assert.equal(held.runs[0]?.status, "queued");
+    assert.isTrue(held.runs[0]?.queueHeld);
+    assert.isTrue(held.runs[0]?.plannerConfirmationRequired);
+    const queued = held.turnItems.find((item) => item.type === "user_message");
+    assert.equal(queued?.inputIntent, "queued_turn");
+    assert.equal(queued?.status, "pending");
+    yield* orchestrator
+      .dispatch({
+        type: "queued-run.start",
+        commandId: CommandId.make("confirm-prepared"),
+        threadId,
+        runId,
+        plannerProtection: "advisory",
+      })
+      .pipe(Effect.provideService(PlannerOperator, "web"));
+    yield* worker.drain();
+    assert.deepEqual(modes, ["plan", "plan"]);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect(
   "a queued planning launch pauses before opening the provider if write protection is lost",
   () => {

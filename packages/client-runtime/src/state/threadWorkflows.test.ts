@@ -244,11 +244,20 @@ describe("thread workflows", () => {
         { id: "plain", status: "queued", userMessageId: "a", ordinal: 1 },
         { id: "fresh", status: "queued", userMessageId: "b", ordinal: 2, freshContext: true },
         { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
+        {
+          id: "planner",
+          status: "queued",
+          userMessageId: "d",
+          ordinal: 4,
+          queueHeld: true,
+          plannerConfirmationRequired: true,
+        },
       ],
       messages: [
         { id: "a", text: "A" },
         { id: "b", text: "B" },
         { id: "c", text: "C" },
+        { id: "d", text: "Plan", creationSource: "mcp" },
       ],
       providerThreads: [],
       providerTurns: [],
@@ -259,7 +268,10 @@ describe("thread workflows", () => {
       ["plain", false],
       ["fresh", true],
       ["result", true],
+      ["planner", true],
     ]);
+    expect(state.isHeld).toBe(false);
+    expect(state.queuedRuns.at(-1)?.plannerConfirmation).toEqual({ plannerProtection: "advisory" });
   });
 
   it.each(["completed"])(

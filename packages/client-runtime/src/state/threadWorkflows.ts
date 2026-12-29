@@ -39,6 +39,7 @@ const FORKABLE_RUN_STATUSES = new Set<Run["status"]>([
 
 export interface QueuedThreadRun {
   readonly run: Run;
+  readonly plannerConfirmation?: { readonly plannerProtection: "advisory" };
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
@@ -246,6 +247,17 @@ export function getUserQueuedThreadRuns(
   );
 }
 
+export function hasResumableQueue(runs: ReadonlyArray<Run>) {
+  return runs.some(
+    (run) => run.status === "queued" && run.queueHeld === true && !run.plannerConfirmationRequired,
+  );
+}
+
+export const plannerQueueNotice = {
+  title: msg("Review required"),
+  warning: msg("The agent was told to wait for your approval, but can still change files."),
+};
+
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: M = mSource,
@@ -280,8 +292,16 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
-      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
+      stopBlocksPromotion:
+        run.plannerConfirmationRequired === true ||
+        (stopRequested && !(message !== undefined && isSlashCommand(message))),
+      startsOwnTurn:
+        run.plannerConfirmationRequired === true ||
+        run.freshContext === true ||
+        run.outputSchema !== undefined,
+      ...(run.plannerConfirmationRequired && message
+        ? { plannerConfirmation: { plannerProtection: "advisory" as const } }
+        : {}),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -290,7 +310,7 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: hasResumableQueue(projection.runs),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

@@ -5,7 +5,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { plannerQueueNotice, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -249,11 +249,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const isEditing = editing?.runId === run.id;
         const busy = resuming || busyRunId !== null;
         const canSteer =
+          !run.plannerConfirmationRequired &&
           !workspaceMissing &&
           (workflow?.canPromoteToSteer ?? false) &&
           (!startsOwnTurn || workflow?.promoteSkipsCompaction === true);
         const canSend =
-          !busy && !workspaceMissing && (canSteer || (workflow?.canSendNow ?? false)) && !isEditing;
+          canOperate &&
+          !busy &&
+          !workspaceMissing &&
+          (canSteer || (workflow?.canSendNow ?? false)) &&
+          !isEditing;
         const canEdit =
           !busy &&
           !savingEdit &&
@@ -273,6 +278,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
         return (
           <View key={run.id}>
+            {run.plannerConfirmationRequired ? (
+              <View layout={{ gap: 4, paddingTop: 10 }}>
+                <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+                  {m(plannerQueueNotice.title)}
+                </Text>
+                <Text fontSize={14} color={theme.muted}>
+                  {m(plannerQueueNotice.warning)}
+                </Text>
+              </View>
+            ) : null}
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
               <Pressable
                 onPress={() => void act(run.id, "edit")}
@@ -300,7 +315,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   <Text
                     fontSize={14}
                     color={isEditing ? theme.muted : theme.foreground}
-                    numberOfLines={1}
+                    numberOfLines={run.plannerConfirmationRequired ? 0 : 1}
                     iosRenderer="label"
                   >
                     {context?.guest === undefined ? title : `${context.guest.name}  ${title}`}

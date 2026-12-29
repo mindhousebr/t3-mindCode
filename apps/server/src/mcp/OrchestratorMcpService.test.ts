@@ -3443,6 +3443,94 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
   );
 
+  it.effect(
+    "holds MCP planning launches, follow-ups and delegations for the destination's operator",
+    () => {
+      const driver = ProviderDriverKind.make("codex");
+      const modelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" };
+      return Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP planning parent",
+          modelSelection,
+          runtimeMode: "approval-required",
+          interactionMode: "plan",
+          plannerProtection: "advisory",
+          branch: null,
+          worktreePath: null,
+          initialMessage: {
+            messageId: MessageId.make("parent:message"),
+            text: "Plan together.",
+            attachments: [],
+          },
+        });
+        const launch = {
+          clientRequestId: "create-planner",
+          threads: [{ interactionMode: "plan" as const, prompt: "Compare designs." }],
+        };
+        const created = yield* service.createThreads(scope, launch);
+        const threadId = created.threads[0]!.threadId;
+        yield* service.createThreads(scope, launch);
+        yield* service.sendToThread(scope, { threadId, message: "Check the costs too." });
+        const delegated = yield* service.delegateTask(scope, {
+          task: "Review constraints.",
+          interactionMode: "plan",
+          mode: "async",
+        });
+        assert.isNotNull(delegated.childThreadId);
+        for (const target of [threadId, delegated.childThreadId!]) {
+          const before = yield* orchestrator.getThreadProjection(target);
+          assert.isUndefined(before.thread.plannerProtection);
+          assert.lengthOf(before.runs, target === threadId ? 2 : 1);
+          for (const run of before.runs) {
+            assert.deepInclude(run, {
+              status: "queued",
+              queueHeld: true,
+              plannerConfirmationRequired: true,
+            });
+            assert.isUndefined(run.plannerProtection);
+          }
+          assert.isEmpty(before.providerSessions);
+          assert.isEmpty(before.providerTurns);
+          const rejected = yield* orchestrator
+            .dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make(`spoof:${target}`),
+              threadId: target,
+              runId: before.runs[0]!.id,
+              plannerProtection: "advisory",
+            })
+            .pipe(Effect.flip);
+          assert.equal(rejected._tag, "OrchestratorCommandRejectedError");
+        }
+        const requested = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          requested.messages.map((message) => message.text),
+          ["Compare designs.", "Check the costs too."],
+        );
+      }).pipe(
+        Effect.provide(
+          layerIsolatedMcpEnvironment({
+            name: "mcp-plan",
+            runtimePolicyOverride: { cwd: process.cwd() },
+            adapters: [makeStubAdapter(codexInstanceId, driver)],
+            settings: {
+              providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+            },
+            providers: [providerSnapshot({ ...modelSelection, driver })],
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("replays an accepted delegation after its model leaves the catalog", () => {
     const driver = ProviderDriverKind.make("codex");
     const snapshot = (model: string) =>

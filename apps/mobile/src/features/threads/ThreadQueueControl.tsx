@@ -11,7 +11,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import { plannerQueueNotice, queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -242,7 +242,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         : action === "remove"
           ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
           : workflow?.canSendNow
-            ? await resume({ ...target, input: { threadId: target.threadId, runId } })
+            ? await resume({
+                ...target,
+                input: {
+                  threadId: target.threadId,
+                  runId,
+                  ...queuedRuns[index]!.plannerConfirmation,
+                },
+              })
             : workflow?.activeRun && workflow.canPromoteToSteer
               ? await promote({
                   ...target,
@@ -331,7 +338,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (workflow?.canPromoteToSteer ?? false) &&
             !queuedRuns[index]!.stopBlocksPromotion &&
             (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          canSendNow: canOperate && !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
@@ -408,6 +415,16 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">
+                      {run.plannerConfirmationRequired ? (
+                        <>
+                          <Text className="font-t3-medium text-sm text-foreground">
+                            {m(plannerQueueNotice.title)}
+                          </Text>
+                          <Text className="text-sm text-foreground-muted">
+                            {m(plannerQueueNotice.warning)}
+                          </Text>
+                        </>
+                      ) : null}
                       {message ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}
@@ -417,7 +434,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                             ? "text-sm text-foreground-muted"
                             : "text-sm text-foreground"
                         }
-                        numberOfLines={1}
+                        numberOfLines={run.plannerConfirmationRequired ? 0 : 1}
                       >
                         {context?.guest === undefined ? null : (
                           <Text className="font-t3-medium text-adaptive-fuchsia-600-300">

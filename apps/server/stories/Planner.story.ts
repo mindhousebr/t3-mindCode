@@ -14,6 +14,62 @@ const story = Story.make({
 });
 const protection = { plannerProtection: "advisory" } as const;
 
+it.effect("only a person confirming one queued agent prompt starts its planning turn", () => {
+  const thread = Thread.ref("planner-queued");
+  const review: PlannerRef = { planId: PlanId.make("pending"), revision: 1 };
+  const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+  return story(
+    Story.when(Thread.create(thread, { interactionMode: "plan" })),
+    Story.when(Thread.send(thread, "Compare options", { ...agent, ...protection })),
+    Story.when(Thread.send(thread, "Consider costs", agent)),
+    Story.when(Thread.resumeQueue(thread)),
+    Story.runs(thread, ["queued:held", "queued:held"]),
+    Story.when(Thread.startQueued(thread)),
+    Story.rejected("OrchestratorCommandRejectedError"),
+    Story.when(Thread.startQueued(thread, 0, "advisory")),
+    Story.turnStarts(thread, /\[mind:planner\][\s\S]*Compare options$/),
+    Story.when(Thread.promoteQueued(thread)),
+    Story.rejected("OrchestratorCommandRejectedError"),
+    Story.emit(
+      Provider.turnCompleted(thread, {
+        plannerReply: { kind: "proposal", markdown: "# Proposal" },
+      }),
+    ),
+    Story.runs(thread, ["completed", "queued:held"]),
+    Story.projection(thread, ({ thread, runs }) => {
+      assert.equal(thread.plannerReview?.phase, "ready");
+      assert.equal(thread.plannerReview?.runId, runs[0]?.id);
+      assert.isTrue(runs[1]?.queueHeld);
+      Object.assign(review, thread.plannerReview!.ref);
+    }),
+    Story.when(Thread.approvePlan(thread, review)),
+    Story.rejected("OrchestratorCommandRejectedError"),
+    Story.when(Thread.cancelQueued(thread)),
+    Story.runs(thread, ["completed", "cancelled:held"]),
+    Story.when(Thread.approvePlan(thread, review)),
+    Story.turnStarts(thread, /# Proposal$/),
+    Story.emit(Provider.turnCompleted(thread)),
+  ).pipe(Effect.provideService(PlannerOperator, "mobile"));
+});
+
+it.effect(
+  "exiting planning discards a pending agent prompt before the next ordinary message",
+  () => {
+    const thread = Thread.ref("planner-cancel");
+    return story(
+      Story.when(Thread.create(thread, { interactionMode: "plan" })),
+      Story.when(Thread.send(thread, "Do not send", { createdBy: "agent", creationSource: "mcp" })),
+      Story.runs(thread, ["queued:held"]),
+      Story.when(Thread.setInteractionMode(thread, "default")),
+      Story.runs(thread, ["cancelled:held"]),
+      Story.when(Thread.send(thread, "New message")),
+      Story.turnStarts(thread, "New message"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["cancelled:held", "completed"]),
+    );
+  },
+);
+
 it.effect("never resends an interrupted planning prompt after exit", () => {
   const thread = Thread.ref("planner-interrupted");
   return story(

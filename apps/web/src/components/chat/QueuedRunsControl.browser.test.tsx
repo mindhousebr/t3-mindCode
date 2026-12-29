@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
+  lastCommand: undefined as unknown,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -90,8 +91,9 @@ vi.mock(import("../../state/threads"), async (importOriginal) => {
 
 vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useAtomCommand: (() => async () => {
+  useAtomCommand: (() => async (input: unknown) => {
     state.commandCalls += 1;
+    state.lastCommand = input;
     return state.commandResult;
   }) as never,
 }));
@@ -190,6 +192,35 @@ it("does not re-render while assistant text streams into the thread", async () =
 
   await act(() => registry.set(state.threadState, thread("Hello there", true)));
   expect(renders).toBeGreaterThan(settled);
+});
+
+it("requires a click on the warned planning request even when Send now has a shortcut", async () => {
+  setup();
+  const runId = RunId.make("run:planning");
+  state.workflow = {
+    activeRun: null,
+    canSendNow: true,
+    queuedRuns: [
+      {
+        run: { id: runId, userMessageId: "message:planning", plannerConfirmationRequired: true },
+        text: "Compare options",
+        attachments: [],
+        plannerConfirmation: { plannerProtection: "advisory" },
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({ ref });
+  await expect.element(page.getByText("Review required")).toBeVisible();
+  await expect.element(page.getByText(/can still change files/)).toBeVisible();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
+  await page.getByRole("button", { name: "Send now" }).click();
+  expect(state.commandCalls).toBe(1);
+  expect(state.lastCommand).toEqual({
+    environmentId: baseProps.environmentId,
+    input: { threadId: baseProps.threadId, runId, plannerProtection: "advisory" },
+  });
 });
 
 it("keeps the send shortcut without sending while editing the first queued message", async () => {

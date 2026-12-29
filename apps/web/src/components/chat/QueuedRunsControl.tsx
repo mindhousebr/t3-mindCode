@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   deriveThreadQueueWorkflowState,
+  plannerQueueNotice,
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -161,6 +162,7 @@ export function QueuedRunsControl({
       key: run.id,
       message,
       runId: run.id,
+      needsConfirmation: run.plannerConfirmationRequired,
       messageId: run.userMessageId,
       startsOwnTurn: queued[serverIndex]!.startsOwnTurn,
       stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
@@ -183,6 +185,7 @@ export function QueuedRunsControl({
       key: message.id,
       message: undefined,
       runId: null,
+      needsConfirmation: false,
       messageId: null,
       startsOwnTurn: false,
       stopBlocksPromotion: false,
@@ -196,16 +199,20 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const startsOwnTurn = queued.some(
-      (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
-    );
-    if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
+    const entry = queued.find(({ run }) => run.id === queuedRunId);
+    if (
+      !entry ||
+      !props.canOperateThread ||
+      !canSendRun(entry.startsOwnTurn, entry.stopBlocksPromotion) ||
+      steerInFlightRef.current
+    )
+      return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
       ? await resume({
           environmentId: props.environmentId,
-          input: { threadId: props.threadId, runId: queuedRunId },
+          input: { threadId: props.threadId, runId: queuedRunId, ...entry.plannerConfirmation },
         })
       : activeRun !== null
         ? await promote({
@@ -235,6 +242,7 @@ export function QueuedRunsControl({
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
       if (
+        next.run.plannerConfirmationRequired ||
         next.run.id === props.editingRunId ||
         !canSendRun(next.startsOwnTurn, next.stopBlocksPromotion)
       ) {
@@ -346,6 +354,14 @@ export function QueuedRunsControl({
               aria-current={isEditing ? "true" : undefined}
               className="group/queued flex w-full flex-col items-end gap-1"
             >
+              {item.needsConfirmation ? (
+                <div role="status" className="max-w-prose text-end text-xs text-muted-foreground">
+                  <strong className="block text-foreground">
+                    {messages(plannerQueueNotice.title)}
+                  </strong>
+                  {messages(plannerQueueNotice.warning)}
+                </div>
+              ) : null}
               <QueuedMessage
                 environmentId={props.environmentId}
                 message={item.message}
@@ -389,12 +405,14 @@ export function QueuedRunsControl({
                     )}
                   </span>
                 ) : null}
-                {canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) && !isEditing ? (
+                {props.canOperateThread &&
+                canSendRun(item.startsOwnTurn, item.stopBlocksPromotion) &&
+                !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
                       label={
-                        item.serverIndex === 0 && steerShortcutLabel
+                        !item.needsConfirmation && item.serverIndex === 0 && steerShortcutLabel
                           ? workflow?.canSendNow
                             ? gt`Start a turn with this message (${{ shortcut: steerShortcutLabel }})`
                             : workflow?.promoteSkipsCompaction
@@ -423,7 +441,9 @@ export function QueuedRunsControl({
                       >
                         <ArrowUpIcon />
                         <T>Send now</T>
-                        {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                        {!item.needsConfirmation &&
+                        item.serverIndex === 0 &&
+                        steerShortcutKeyParts ? (
                           <span aria-hidden className="inline-flex pointer-coarse:hidden">
                             <KbdGroup>
                               {steerShortcutKeyParts.map((part, index) => (
