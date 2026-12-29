@@ -15,6 +15,7 @@
     "./changedFileKind": "./src/changedFileKind.ts",
     "./authScopeOptions": "./src/authScopeOptions.ts",
     "./orchestrationV2ThreadError": "./src/orchestrationV2ThreadError.ts",
+    "./deliveryDetection": "./src/deliveryDetection.ts",
     "./delimitedPreview": "./src/delimitedPreview.ts",
     "./rtf": "./src/rtf.ts",
     "./rtfFormField": "./src/rtfFormField.ts",

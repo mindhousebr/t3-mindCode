@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 
-import { issueListTargets } from "./issuesSearch.logic";
+import { issueListTargets, issuesSearchFromUrl } from "./issuesSearch.logic";
 
 describe("issueListTargets", () => {
   it("leaves hidden projects out and skips an environment with every project hidden", () => {
@@ -31,4 +31,9 @@ describe("issueListTargets", () => {
       { environmentId: vps, input },
     ]);
   });
+});
+
+it("keeps the Kanban card filter only on the Kanban board", () => {
+  expect(issuesSearchFromUrl({ issueView: "kanban", mine: true }).mine).toBe(true);
+  expect(issuesSearchFromUrl({ mine: true }).mine).toBeUndefined();
 });

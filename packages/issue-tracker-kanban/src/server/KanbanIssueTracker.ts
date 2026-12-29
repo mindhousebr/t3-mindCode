@@ -357,8 +357,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
         for (const { boardCard } of found) {
           counts.set(boardCard.columnId, (counts.get(boardCard.columnId) ?? 0) + 1);
         }
+        const me = board.members?.find((member) => member.id === board.me);
         return {
           board: {
+            ...(me ? { viewer: loginOf(me) } : {}),
             name: board.name.trim() || board.id,
             columns: board.columns.map((column) => ({
               id: column.id,

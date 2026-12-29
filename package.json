@@ -9,6 +9,7 @@
     "dev:share": "node scripts/dev-runner.ts dev --share",
     "dev:server": "node scripts/dev-runner.ts dev:server",
     "dev:web": "node scripts/dev-runner.ts dev:web",
+    "dev:local": "T3CODE_PORT_OFFSET=1 node scripts/dev-runner.ts dev:web --port 3773",
     "dev:marketing": "vp run --filter @t3tools/marketing dev",
     "dev:desktop": "node scripts/dev-runner.ts dev:desktop",
     "dev:fake-github": "node scripts/dev-fake-github.ts",

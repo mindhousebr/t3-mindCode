@@ -215,6 +215,8 @@ export type SidebarListMarker =
   | "pinned-divider"
   | "working-header"
   | "snoozed-header"
+  /** Workflow sessions: a header and its rows as one block, which takes no drops. */
+  | "workflows-shelf"
   | "settled-header";
 
 export function sidebarMarkerId(marker: SidebarListMarker): string {
@@ -252,7 +254,8 @@ function sectionAtSidebarSlot(items: readonly SidebarListItem[], index: number):
     if (item.kind !== "marker") continue;
     if (item.marker === "pinned-divider") section = "active";
     else if (item.marker === "working-header") section = "working";
-    else if (item.marker === "snoozed-header") section = "snoozed";
+    else if (item.marker === "snoozed-header" || item.marker === "workflows-shelf")
+      section = "snoozed";
     else if (item.marker === "settled-header") section = "settled";
   }
   return section;
@@ -340,6 +343,7 @@ export function resolveSidebarDropTarget(
       else if (
         item.marker === "working-header" ||
         item.marker === "snoozed-header" ||
+        item.marker === "workflows-shelf" ||
         item.marker === "settled-header"
       )
         break;

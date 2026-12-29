@@ -239,6 +239,38 @@ function errorMessage(cause: unknown, resolve: MessageResolver): string | null {
 const isProjectReadFileError = Schema.is(ProjectReadFileError);
 
 /** `revision` is the workspace mutation id; a new one refetches the listing. */
+const projectDirectoryFilesAtom = Atom.family((key: string) => {
+  const [environmentId, cwd, directoryPath] = JSON.parse(key) as [EnvironmentId, string, string];
+  return Atom.make((get) =>
+    AsyncResult.getOrElse(
+      get(getProjectEntriesQueryAtom(environmentId, cwd, directoryPath)),
+      () => ({ entries: [] }),
+    ).entries.flatMap(({ kind, path }) => {
+      if (kind !== "file") return [];
+      const file = AsyncResult.getOrElse(
+        get(getProjectFileQueryAtom(environmentId, cwd, path)),
+        () => null,
+      );
+      return file ? [{ name: path.split("/").at(-1)!, contents: file.contents }] : [];
+    }),
+  );
+});
+const NO_FILES_ATOM = Atom.make<ReadonlyArray<{ name: string; contents: string }>>([]);
+
+/** The files directly inside a small project folder, as they arrive. Empty without read access. */
+export function useProjectDirectoryFiles(
+  environmentId: EnvironmentId | null,
+  cwd: string,
+  directoryPath: string,
+) {
+  const { canReadFiles } = useFilesystemReadAccess(environmentId, useMessages());
+  return useAtomValue(
+    canReadFiles && environmentId !== null
+      ? projectDirectoryFilesAtom(JSON.stringify([environmentId, cwd, directoryPath]))
+      : NO_FILES_ATOM,
+  );
+}
+
 export function useProjectEntriesQuery(
   environmentId: EnvironmentId,
   cwd: string,

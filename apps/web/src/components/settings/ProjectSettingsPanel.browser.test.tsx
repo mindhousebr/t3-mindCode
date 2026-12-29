@@ -47,6 +47,7 @@ const state = vi.hoisted(() => ({
         input: DeleteProjectInput;
       }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
+  settings: vi.fn(),
   confirm: vi.fn<() => Promise<boolean>>(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
@@ -110,7 +111,8 @@ vi.mock(import("~/state/projects"), async (original) => {
 });
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((command: "update" | "delete") => state[command]) as never,
+  useAtomCommand: ((command: "update" | "delete" | object) =>
+    typeof command === "string" ? state[command] : state.settings) as never,
 }));
 vi.mock(import("~/hooks/useSettings"), async (original) => ({
   ...(await original()),
@@ -143,6 +145,9 @@ vi.mock(import("./ProjectActionsSettings"), async (original) => ({
 vi.mock(import("../files/projectFilesQueryState"), async (original) => ({
   ...(await original()),
   getProjectFileQueryAtom: () => missingProjectFile,
+  useProjectDirectoryFiles: () => [
+    { name: "deploy-dev.yml", contents: "on: { push: { branches: [develop] } }" },
+  ],
 }));
 
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
@@ -251,11 +256,13 @@ async function mountPanel(search: Omit<SettingsScopeSearch, "project"> = {}) {
     getParentRoute: () => settingsRoute,
     path: "projects",
     component: () => (
-      <ProjectSettingsPanel
-        projectKey={key}
-        environmentId={search.machine ? EnvironmentId.make(search.machine) : null}
-        checkoutKey={search.checkout ?? null}
-      />
+      <SettingsScopeProvider search={{ project: key, ...search }} onChange={() => {}}>
+        <ProjectSettingsPanel
+          projectKey={key}
+          environmentId={search.machine ? EnvironmentId.make(search.machine) : null}
+          checkoutKey={search.checkout ?? null}
+        />
+      </SettingsScopeProvider>
     ),
   });
   const query = new URLSearchParams({ project: key });
@@ -585,6 +592,77 @@ describe("project settings permissions", () => {
       expect(state.update).toHaveBeenCalledTimes(2);
     },
   );
+});
+
+describe("card pipeline", () => {
+  it("turns on only with both environments filled in, and saves them for the project", async () => {
+    setup();
+    state.settings.mockResolvedValue(AsyncResult.success(undefined));
+    await grant(
+      primaryId,
+      AsyncResult.success(session([AuthOrchestrationOperateScope, AuthSettingsWriteScope])),
+    );
+    await using _screen = await mountPanel({ machine: primaryId });
+    const toggle = page.getByRole("switch", { name: "Work on Kanban cards" });
+    await expect.element(toggle).toBeDisabled();
+    // The repository comes from the checkout's own remote.
+    await expect
+      .element(page.getByRole("textbox", { name: "GitHub repository" }))
+      .toHaveValue("example/shared-repo");
+
+    const environment = async (group: string, values: ReadonlyArray<readonly [string, string]>) => {
+      for (const [label, value] of values)
+        await userEvent.fill(
+          page.getByRole("group", { name: group }).getByRole("textbox", { name: label }),
+          value,
+        );
+    };
+    // The branch and file come from the project's own workflows.
+    await expect
+      .element(
+        page
+          .getByRole("group", { name: "Testing environment" })
+          .getByRole("textbox", { name: "Branch" }),
+      )
+      .toHaveValue("develop");
+    await environment("Testing environment", [["Address to test", "https://dev.example.com"]]);
+    await expect.element(toggle).toBeDisabled();
+    await environment("Production environment", [
+      ["Branch", "prod"],
+      ["Deploy workflow file", "deploy.yml"],
+      ["Address to test", "https://example.com"],
+    ]);
+    await expect.element(toggle).toBeEnabled();
+    // Without the app's stylesheet the switch has no size to point at.
+    await act(async () => (toggle.element() as HTMLElement).click());
+
+    await vi.waitFor(() => expect(state.settings).toHaveBeenCalledOnce());
+    expect(state.settings.mock.calls[0]![0]).toMatchObject({
+      environmentId: primaryId,
+      input: {
+        patch: {
+          projectSettingsOverrides: {
+            [`project-${primaryId}`]: {
+              delivery: {
+                enabled: true,
+                repository: "example/shared-repo",
+                homologation: {
+                  branch: "develop",
+                  workflow: "deploy-dev.yml",
+                  url: "https://dev.example.com",
+                },
+                production: {
+                  branch: "prod",
+                  workflow: "deploy.yml",
+                  url: "https://example.com",
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
 });
 
 describe("project settings scope", () => {

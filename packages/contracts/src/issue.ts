@@ -42,7 +42,7 @@ const STAGES: ReadonlyArray<readonly [string, RegExp]> = [
   ],
   [
     "review",
-    /^(?:em testes?|em revisao|em validacao|em homologacao|qa|testes?|revisao|validacao|homologacao|review)$/u,
+    /^(?:em testes?|em revisao|em validacao|em homologacao|qa|testes?|revisao|validacao|homologacao|review|para producao|validar em producao)$/u,
   ],
 ];
 
@@ -466,6 +466,8 @@ export const IssueBoard = Schema.Struct({
       count: NonNegativeInt,
     }),
   ),
+  /** The assignee login of the account the tracker is read with, when it is a person. */
+  viewer: Schema.optional(TrimmedNonEmptyString),
 });
 export type IssueBoard = typeof IssueBoard.Type;
 

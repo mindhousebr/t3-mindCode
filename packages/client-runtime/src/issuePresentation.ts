@@ -15,7 +15,7 @@ export function issueScopeLabel({ scope, scopeName }: IssueScopeFields) {
   return scopeName ?? scope;
 }
 
-export function kanbanAvatar(id: string, name: string) {
+function kanbanAvatar(id: string, name: string) {
   const initials = name
     .split(/[^\p{L}\p{N}]+/u)
     .filter((word) => word && !/^(d[aeo]s?|e)$/iu.test(word))

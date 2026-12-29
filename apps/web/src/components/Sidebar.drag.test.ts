@@ -164,6 +164,22 @@ describe("sidebar collision detection", () => {
     expect(checked).not.toContain("g1");
   });
 
+  it("settles past the workflow sessions, which take no drops themselves", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("source", "active"),
+      thread("last", "active"),
+      marker("workflows-shelf"),
+      settledHeader,
+      marker("settled-placeholder"),
+    ];
+    const over = (name: "workflows-shelf" | "settled-header") =>
+      resolveSidebarDropTarget(items, "source", sidebarMarkerId(name));
+    expect(over("workflows-shelf")).toBeNull();
+    expect(over("settled-header")).toMatchObject({ section: "settled", activeOrder: ["last"] });
+  });
+
   // The shelves sit at the end of the list, where the lifted card stops with its middle nearer to
   // Snoozed than to Settled. Snoozed takes no drops, so the card could not be settled.
   it("settles by the pointer where the lifted card cannot reach, except over its own place", () => {

@@ -165,6 +165,18 @@ describe("KanbanIssueTracker", () => {
     }),
   );
 
+  it.effect("names the member the token acts for, and nobody for an unlinked token", () =>
+    Effect.gen(function* () {
+      const viewer = (me: string) =>
+        fakeKanban({ board_get: () => answer({ ...BOARD, me }) }).tracker.pipe(
+          Effect.flatMap((api) => api.listIssues(list)),
+          Effect.map((page) => page.board?.viewer),
+        );
+      expect(yield* viewer("u1")).toBe("ana.luz");
+      expect(yield* viewer("token-id")).toBeUndefined();
+    }),
+  );
+
   it.effect("reads a whole card by its number or the id in its link", () =>
     Effect.gen(function* () {
       const tracker = yield* fakeKanban().tracker;

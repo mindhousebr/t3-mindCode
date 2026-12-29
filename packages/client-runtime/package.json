@@ -230,6 +230,7 @@
     "./state/pending-user-input": "./src/state/pendingUserInput.ts",
     "./state/thread-requests": "./src/state/threadRequests.ts",
     "./state/thread-workflows": "./src/state/threadWorkflows.ts",
+    "./state/workflow-thread-shelf": "./src/state/workflowThreadShelf.ts",
     "./state/composer-dispatch": "./src/state/composerDispatch.ts",
     "./state/context-window": "./src/state/contextWindow.ts",
     "./state/thread-subagents": "./src/state/threadSubagents.ts",

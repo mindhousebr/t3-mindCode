@@ -72,6 +72,69 @@ describe("Mind Kanban", () => {
       state: "Em teste",
     });
   });
+  const ORDER = [
+    "A fazer",
+    "Em desenvolvimento",
+    "Em teste",
+    "Para produção",
+    "Validar em produção",
+    "Concluído",
+  ];
+  const states = ORDER.map((name) => ({
+    name,
+    category: name === "Concluído" ? ("closed" as const) : ("open" as const),
+  }));
+  it("shows the columns in the Kanban's own order, whichever cards changed last", () => {
+    const cards = [card("1", "Validar em produção"), card("2", "Em desenvolvimento")];
+    const legacy = kanbanBoards(new Map(), cards, "acme/api", mSource, {
+      scope: "acme/api",
+      states,
+    });
+    expect(legacy.current.columns.map((c) => c.name)).toEqual(ORDER);
+    // Earlier servers do not say the order on mobile, which has only the rows.
+    const rows = [...cards, card("3", "Para produção"), card("4", "Em teste")];
+    expect(
+      kanbanBoards(new Map(), rows, "acme/api", mSource).current.columns.map((c) => c.name),
+    ).toEqual(["Em desenvolvimento", "Em teste", "Para produção", "Validar em produção"]);
+  });
+  it("keeps the order the server gives, even when it does not follow the stages", () => {
+    const names = ["Novo", ...ORDER];
+    const held = new Map([
+      [
+        environmentId,
+        {
+          answer: {
+            trackers: [],
+            scopes: [
+              {
+                tracker,
+                scope: "acme/api",
+                host: "example.org",
+                projectId: "p1",
+                board: {
+                  name: "Api",
+                  columns: names.map((name) => ({
+                    id: name,
+                    name,
+                    stage: name === "A fazer" ? "todo" : "other",
+                    count: 0,
+                  })),
+                },
+              },
+            ],
+          },
+        },
+      ],
+    ]) as never;
+    expect(
+      kanbanBoards(
+        held,
+        [card("1", "Validar em produção", 0)],
+        "acme/api",
+        mSource,
+      ).current.columns.map((c) => c.name),
+    ).toEqual(names);
+  });
   it("moves within a filtered column using original board positions and keeps the project boundary", () => {
     const first = card("1", "A fazer", 0),
       last = card("2", "A fazer", 7);
@@ -90,6 +153,60 @@ describe("Mind Kanban", () => {
     });
     expect(kanbanDestination(board, first, "todo", true, other)).toBeNull();
     expect(kanbanDestination(board, other, "todo", true, first)).toBeNull();
+  });
+  it("keeps only the connected account's cards, with every column and board positions", () => {
+    const by = (key: string, name: string, position: number, login: string) => ({
+      ...card(key, name, position),
+      assignees: [{ login, name: null, avatarUrl: null }],
+    });
+    const column = (id: string, stage: string) => ({ id, name: id, stage, count: 2 });
+    const held = (viewer?: string) =>
+      new Map([
+        [
+          environmentId,
+          {
+            answer: {
+              trackers: [],
+              scopes: [
+                {
+                  tracker,
+                  scope: "acme/api",
+                  host: "example.org",
+                  projectId: "p1",
+                  board: {
+                    name: "Api",
+                    columns: [column("A fazer", "todo"), column("Em desenvolvimento", "doing")],
+                    ...(viewer ? { viewer } : {}),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      ]) as never;
+    const mine = by("1", "A fazer", 0, "maxcode");
+    const theirs = by("2", "A fazer", 1, "ana");
+    const rows = [mine, theirs, by("3", "Em desenvolvimento", 0, "ana")];
+    const filtered = kanbanBoards(held("maxcode"), rows, "acme/api", mSource, null, true);
+    expect(filtered.canFilterMine).toBe(true);
+    expect(filtered.current.columns.map((c) => [c.id, c.count, c.cards])).toEqual([
+      ["A fazer", 1, [mine]],
+      ["Em desenvolvimento", 0, []],
+    ]);
+    const overview = kanbanBoards(held("maxcode"), rows, "", mSource, null, true).current;
+    expect(overview.columns.map((c) => [c.id, c.count])).toEqual([
+      ["todo", 1],
+      ["doing", 0],
+      ["review", 0],
+      ["done", 0],
+    ]);
+    expect(
+      kanbanDestination(filtered.projects[0]!, mine, "Em desenvolvimento", false),
+    ).toMatchObject({ columnId: "Em desenvolvimento" });
+    // A server that names no account cannot filter, so a saved link still shows every card.
+    const unknown = kanbanBoards(held(), rows, "acme/api", mSource, null, true);
+    expect(unknown.canFilterMine).toBe(false);
+    expect(unknown.current.columns[0]?.cards).toEqual([mine, theirs]);
   });
 });
 

@@ -475,6 +475,7 @@ export default defineConfig(({ command, mode }) => {
         "effect/Array",
         "effect/Order",
         "react-dom/client",
+        "@t3tools/shared > yaml",
       ],
     },
     define: {

@@ -1657,6 +1657,12 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("tracked folders multi repo workspace code-workspace rescan add folder")],
   },
   {
+    id: "project-delivery",
+    title: msg("Card pipeline"),
+    to: "/settings/projects",
+    searchTerms: [msg("kanban cards homologation staging production deploy branch workflow")],
+  },
+  {
     id: "all-clients",
     title: msg("Clients on every environment"),
     to: "/settings/access",

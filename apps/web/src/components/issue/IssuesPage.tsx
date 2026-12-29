@@ -134,6 +134,8 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/compose
 export interface IssuesSearch extends IssueListPreferences {
   readonly issueView?: "kanban" | undefined;
   readonly board?: string | undefined;
+  /** The Kanban board narrowed to the cards of the account it is connected with. */
+  readonly mine?: boolean | undefined;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   /** Part of the panel tab's identity, so a link reopens the tab a row press opened. */
@@ -416,7 +418,7 @@ export function IssuesPage() {
   ) => {
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
-      ...(kanban ? { issueView: "kanban", board: merged.board } : {}),
+      ...(kanban ? { issueView: "kanban", board: merged.board, mine: merged.mine } : {}),
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
@@ -854,6 +856,8 @@ export function IssuesPage() {
                   group={groups[0]}
                   board={search.board}
                   onBoard={(board) => updateSearch({ board: board || undefined })}
+                  mine={search.mine ?? false}
+                  onMine={(mine) => updateSearch({ mine: mine || undefined })}
                   query={search.q ?? ""}
                   onQuery={updateQuery}
                   busy={list.isPending || (search.q ?? "") !== debouncedQuery}

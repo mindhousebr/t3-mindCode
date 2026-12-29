@@ -22,6 +22,7 @@ import {
   ClipboardCheckIcon,
   MessageCircleIcon,
   SettingsIcon,
+  UserIcon,
 } from "lucide-react";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -45,6 +46,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
 import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
+import { Toggle } from "../ui/toggle";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import type { IssueRowTarget } from "./IssueRow";
 
 const stageIcons: Record<string, typeof CircleDotIcon> = {
@@ -178,6 +181,8 @@ export function KanbanView(
     group: ReturnType<typeof groupIssues>[number] | undefined;
     board: string | undefined;
     onBoard: (id: string) => void;
+    mine: boolean;
+    onMine: (mine: boolean) => void;
     query: string;
     onQuery: (query: string) => void;
     busy: boolean;
@@ -214,7 +219,8 @@ export function KanbanView(
     choices: boards,
     current,
     projects,
-  } = kanbanBoards(props.held, group?.rows ?? [], props.board, resolve, legacy.data);
+    canFilterMine,
+  } = kanbanBoards(props.held, group?.rows ?? [], props.board, resolve, legacy.data, props.mine);
   const project = projects.find((p) => p.scope === current.scope);
   const initial = project ?? projects[0];
   const onDrag = (card: EnvironmentIssueEntry | null) => {
@@ -328,6 +334,28 @@ export function KanbanView(
               </MenuRadioGroup>
             </MenuPopup>
           </Menu>
+        ) : null}
+        {group ? (
+          // A disabled toggle takes no pointer events, so its wrapper carries the reason.
+          <Tooltip disabled={canFilterMine}>
+            <TooltipTrigger render={<span />}>
+              <Toggle
+                variant="outline"
+                pressed={props.mine && canFilterMine}
+                onPressedChange={props.onMine}
+                disabled={!canFilterMine}
+              >
+                <UserIcon aria-hidden />
+                <T>Mind Code cards</T>
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipPopup>
+              <T>
+                To filter these cards, update the Mind Code server and link its Kanban token to a
+                user.
+              </T>
+            </TooltipPopup>
+          </Tooltip>
         ) : null}
         <div className="ml-auto flex min-w-0 flex-1 basis-56 items-center justify-end gap-2">
           {group || query ? (

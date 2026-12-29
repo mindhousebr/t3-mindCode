@@ -290,6 +290,7 @@ export function kanbanBoards(
   scopeId: string | undefined,
   resolve: M,
   legacy?: { scope: string; states: readonly IssueState[] } | null,
+  mine = false,
 ) {
   const boards = new Map<
     string,
@@ -298,6 +299,7 @@ export function kanbanBoards(
       target: IssueScopeRef & { environmentId: EnvironmentId };
       ordered: boolean;
       saved: boolean;
+      viewer?: string | undefined;
       columns: Map<string, KanbanColumn>;
     }
   >();
@@ -313,6 +315,7 @@ export function kanbanBoards(
         target: { environmentId, tracker, scope, projectId, host },
         ordered: !!board,
         saved: "saved" in answer,
+        viewer: board?.viewer,
         columns: new Map(
           (board?.columns ?? []).map((column) => [column.id, { ...column, cards: [] }]),
         ),
@@ -362,21 +365,44 @@ export function kanbanBoards(
     }
   }
   const order = ["todo", "doing", "review", "other", "done"];
+  // Rows alone do not say where a column sits, so these two take their place after testing.
+  const release = ["Para produção", "Validar em produção"];
+  const inOrder = (
+    scope: string,
+    board: { ordered: boolean; columns: Map<string, KanbanColumn> },
+  ) => {
+    const columns = [...board.columns.values()];
+    if (board.ordered) return columns;
+    const names = scope === legacy?.scope ? legacy.states.map((state) => state.name) : [];
+    if (columns.every((column) => names.includes(column.name)))
+      return columns.sort((a, b) => names.indexOf(a.name) - names.indexOf(b.name));
+    return columns.sort(
+      (a, b) =>
+        order.indexOf(a.stage) - order.indexOf(b.stage) ||
+        release.indexOf(a.name) - release.indexOf(b.name),
+    );
+  };
+  const canFilterMine = [...boards.values()].some((board) => board.viewer);
+  const filtering = mine && canFilterMine;
   const projects = [...boards]
     .map(([scope, board]) => ({
       scope,
       target: board.target,
       ordered: board.ordered,
       name: board.name,
-      columns: [...board.columns.values()]
-        .sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage))
-        .map((column) => ({
-          ...column,
-          count: Math.max(column.count, column.cards.length),
-          cards: column.cards.sort(
-            (a, b) => (a.boardCard?.position ?? 0) - (b.boardCard?.position ?? 0),
-          ),
-        })),
+      columns: inOrder(scope, board).map((column) => {
+        const total = Math.max(column.count, column.cards.length);
+        // A board naming no account holds nothing of ours while the filter is on.
+        const cards = (
+          filtering
+            ? column.cards.filter((card) =>
+                card.assignees.some(({ login }) => login === board.viewer),
+              )
+            : column.cards
+        ).sort((a, b) => (a.boardCard?.position ?? 0) - (b.boardCard?.position ?? 0));
+        // The server's total counts everyone's cards, so a filtered column counts what it shows.
+        return { ...column, total, count: filtering ? cards.length : total, cards };
+      }),
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const stages = (
@@ -396,6 +422,7 @@ export function kanbanBoards(
       name,
       stage: id,
       count: columns.reduce((count, column) => count + column.count, 0),
+      total: columns.reduce((total, column) => total + column.total, 0),
       cards: columns.flatMap((column) => column.cards),
     };
   });
@@ -403,12 +430,12 @@ export function kanbanBoards(
     name: resolve(msg("All projects")),
     scope: "",
     columns: stages.filter(
-      (column) => (column.id !== "other" && column.id !== "doing") || column.count > 0,
+      (column) => (column.id !== "other" && column.id !== "doing") || column.total > 0,
     ),
   };
   const choices = [overview, ...projects];
   const current = choices.find((board) => board.scope === scopeId) ?? overview;
-  return { choices, current, projects };
+  return { choices, current, projects, canFilterMine };
 }
 
 export type KanbanProject = ReturnType<typeof kanbanBoards>["projects"][number];

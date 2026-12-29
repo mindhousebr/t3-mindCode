@@ -104,6 +104,8 @@ const Board = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   members: optional(Schema.Array(Member)),
+  /** Who the token acts as: a member id once the token is linked to a user. */
+  me: optional(Schema.String),
   columns: Schema.Array(Column),
   history: optional(
     Schema.Array(

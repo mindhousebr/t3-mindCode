@@ -1322,6 +1322,24 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+/** Where a branch is deployed: the GitHub Actions workflow file that deploys it, and the address to test. */
+export const DeliveryEnvironment = Schema.Struct({
+  branch: TrimmedString,
+  workflow: TrimmedString,
+  url: TrimmedString,
+});
+export type DeliveryEnvironment = typeof DeliveryEnvironment.Type;
+
+/** The two environments the card pipeline (`workflows/esteira.ts`) takes a project's cards through. */
+export const ProjectDelivery = Schema.Struct({
+  enabled: Schema.Boolean,
+  /** `owner/name` on GitHub. */
+  repository: TrimmedString,
+  homologation: DeliveryEnvironment,
+  production: DeliveryEnvironment,
+});
+export type ProjectDelivery = typeof ProjectDelivery.Type;
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
   "defaultModelSelection",
@@ -1352,6 +1370,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "speechProjectCustomWords",
   "mcpServers",
   "disabledSkills",
+  "delivery",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1396,6 +1415,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   // Sparse: merged per name over the environment's value, not a replacement.
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
+  delivery: ForwardCompatibleOptional(Schema.NullOr(ProjectDelivery)),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1423,6 +1443,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "delivery",
 ]);
 
 /** Free bytes from which a database is worth reclaiming, offline or by faster automatic shrinking. */
@@ -1796,6 +1817,8 @@ export const ServerSettings = Schema.Struct({
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
+  /** Set per project; an environment has none of its own. */
+  delivery: Schema.NullOr(ProjectDelivery).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
 
   // Schema.Unknown preserves unknown-driver configs across versions; see providerInstance.ts.
   providerInstances: Schema.Record(ProviderInstanceId, ProviderInstanceConfig).pipe(
@@ -2523,6 +2546,7 @@ export const ServerSettingsPatch = Schema.Struct({
   reviewGuideModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   reviewGuideInstructions: Schema.optionalKey(TrimmedString),
   pullRequestMergeMethod: Schema.optionalKey(Schema.NullOr(PullRequestMergeMethod)),
+  delivery: Schema.optionalKey(Schema.NullOr(ProjectDelivery)),
   observability: Schema.optionalKey(
     Schema.Struct({
       otlpTracesUrl: Schema.optionalKey(TrimmedString),

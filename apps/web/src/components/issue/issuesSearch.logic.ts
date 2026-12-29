@@ -37,6 +37,7 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
 export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
   issueView: raw.issueView === "kanban" ? "kanban" : undefined,
   board: raw.issueView === "kanban" ? bounded(raw.board) : undefined,
+  mine: raw.issueView === "kanban" && raw.mine === true ? true : undefined,
   who:
     raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned" ? raw.who : "all",
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",

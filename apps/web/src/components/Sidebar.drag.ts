@@ -28,6 +28,7 @@ const isShelfHeader = (item: SidebarListItem | undefined) =>
   item?.kind === "marker" &&
   (item.marker === "working-header" ||
     item.marker === "snoozed-header" ||
+    item.marker === "workflows-shelf" ||
     item.marker === "settled-header");
 
 const endsSection = (item: SidebarListItem) =>
@@ -230,7 +231,7 @@ export function createSidebarSortingStrategy(input: {
     let headerScale: number | undefined;
     for (const [index, item] of items.entries()) {
       if (item.kind === "marker") {
-        if (isShelfHeader(item)) {
+        if (isShelfHeader(item) && item.marker !== "workflows-shelf") {
           const height = rects[index]?.height;
           if (height) headerScale ??= height / 32;
         }
@@ -317,6 +318,9 @@ export function createSidebarSortingStrategy(input: {
     ) {
       marker("snoozed-header");
       projected.push(...groups.snoozed);
+    }
+    if (items.some((item) => item.kind === "marker" && item.marker === "workflows-shelf")) {
+      marker("workflows-shelf");
     }
     marker("settled-header");
     section("settled");

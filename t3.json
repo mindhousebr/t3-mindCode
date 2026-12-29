@@ -9,6 +9,11 @@
       "stopOnSettle": true
     },
     {
+      "name": "Dev (local data)",
+      "command": "vp run dev:local",
+      "icon": "play"
+    },
+    {
       "name": "Setup Worktree",
       "command": "node scripts/setup-worktree.ts",
       "icon": "configure",

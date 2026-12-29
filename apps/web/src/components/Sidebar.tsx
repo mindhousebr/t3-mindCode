@@ -81,7 +81,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/threads";
 
-import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon } from "lucide-react";
+import { ChevronDownIcon, ListFilterIcon, PlusIcon, XIcon, WorkflowIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -259,7 +259,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { KANBAN_SEARCH } from "./issue/issuesSearch.logic";
 import { issueTrackerPresentation } from "./issue/issuePresentation";
 import {
@@ -278,7 +278,10 @@ import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrom
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
-import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
+import { workflowThreadShelf } from "@t3tools/client-runtime/state/workflow-thread-shelf";
+import { SidebarWorkflowShelf } from "./sidebar/SidebarWorkflowShelf";
+import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
   composerDraftHasUserContent,
@@ -1013,28 +1016,49 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-function SidebarKanbanButton() {
+/** The pages that are not threads, as icons above the search. */
+function SidebarPageButtons({ workflows }: { workflows: boolean }) {
+  const gt = useGT();
   const router = useRouter();
   const { isMobile, setOpenMobile } = useSidebarMobile();
-  const active = useMatches({
+  const page = useMatches({
     select: (matches) =>
-      matches.some(
-        (match) => match.routeId === "/_chat/issues" && match.search.issueView === "kanban",
-      ),
+      matches.some((match) => match.routeId === "/_chat/workflows")
+        ? "workflows"
+        : matches.some(
+              (match) => match.routeId === "/_chat/issues" && match.search.issueView === "kanban",
+            )
+          ? "kanban"
+          : null,
   });
   const { Icon, providerName } = issueTrackerPresentation("kanban");
   return (
-    <SidebarMenuButton
-      isActive={active}
-      aria-current={active ? "page" : undefined}
-      onClick={() => {
-        if (isMobile) setOpenMobile(false);
-        if (!active) void router.navigate({ to: "/issues", search: KANBAN_SEARCH });
-      }}
-    >
-      <Icon aria-hidden />
-      <span>{providerName}</span>
-    </SidebarMenuButton>
+    <div className="flex items-center gap-1">
+      <SidebarHeaderIconButton
+        label={providerName}
+        isActive={page === "kanban"}
+        aria-current={page === "kanban" ? "page" : undefined}
+        onClick={() => {
+          if (isMobile) setOpenMobile(false);
+          if (page !== "kanban") void router.navigate({ to: "/issues", search: KANBAN_SEARCH });
+        }}
+      >
+        <Icon aria-hidden />
+      </SidebarHeaderIconButton>
+      {workflows ? (
+        <SidebarHeaderIconButton
+          label={gt`Workflows`}
+          isActive={page === "workflows"}
+          aria-current={page === "workflows" ? "page" : undefined}
+          onClick={() => {
+            if (isMobile) setOpenMobile(false);
+            if (page !== "workflows") void router.navigate({ to: "/workflows" });
+          }}
+        >
+          <WorkflowIcon aria-hidden />
+        </SidebarHeaderIconButton>
+      ) : null}
+    </div>
   );
 }
 
@@ -1263,6 +1287,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
+  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
     excludedEnvironmentIds.size === 0
@@ -2480,7 +2505,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     dragCarriedRef.current = carried;
     const firstShelf = list?.querySelector(
-      '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
+      '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-workflows-shelf"], [data-testid="sidebar-settled-header"]',
     );
     const scale = labelHeight / SIDEBAR_DRAG_LABEL_HEIGHT;
     // Match the sorting strategy's measured card height and fallback when the list has only slim rows.
@@ -2546,6 +2571,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             composerDraftHasUserContent(store.draftsByThreadKey[draftKey])),
       ),
   );
+  const workflowRows = workflowsReachable
+    ? workflowThreadShelf(
+        threads.filter(
+          (thread) =>
+            scopedProjectKeys === null ||
+            scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
+        ),
+      )
+    : [];
   const sidebarListItemsFresh = ((): readonly SidebarListItem[] => {
     const rowsOf = (
       list: readonly EnvironmentThreadShell[],
@@ -2585,7 +2619,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         activeThreads.length +
         workingThreads.length +
         snoozedThreads.length +
-        settledCount ===
+        settledCount +
+        workflowRows.length ===
         0
     ) {
       return [];
@@ -2605,6 +2640,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       items.push({ kind: "marker", marker: "snoozed-header" });
       items.push(...rowsOf(visibleSnoozedThreads, "snoozed"));
     }
+    if (workflowRows.length > 0) items.push({ kind: "marker", marker: "workflows-shelf" });
     items.push({ kind: "marker", marker: "settled-header" });
     const settledRows = rowsOf(renderedSettledThreads, "settled");
     items.push({ kind: "marker", marker: "settled-placeholder" });
@@ -3841,7 +3877,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
-            <SidebarKanbanButton />
+            <SidebarPageButtons workflows={workflowsReachable} />
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={
@@ -4455,13 +4491,29 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             />,
                           );
                           break;
+                        case "workflows-shelf":
+                          items.push(
+                            <SidebarWorkflowShelf
+                              key="workflows-shelf"
+                              rows={workflowRows}
+                              className={cn(
+                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
+                              )}
+                              routeThreadKey={routeRowThreadKey}
+                              onOpenThread={(thread) => void navigateToThread(thread)}
+                            />,
+                          );
+                          break;
                         case "settled-header":
                           items.push(
                             <SidebarSectionHeader
                               key="settled-shelf-header"
                               marker="settled-header"
                               className={cn(
-                                workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
+                                workingThreads.length +
+                                  snoozedThreads.length +
+                                  workflowRows.length ===
+                                  0 && "mt-auto",
                               )}
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}

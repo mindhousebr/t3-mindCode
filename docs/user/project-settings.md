@@ -24,6 +24,10 @@ Use the **"Applying settings for …"** selector at the top of Settings (web/des
 - **Icons**: In **Settings → Projects**, set an icon, emoji, monogram, or image (applies across checkouts). Without one, T3 Code generates a two-character monogram (or single CJK character) from the project name.
 - **Multiple repositories**: See [Projects with several repositories](./multi-repo-projects.md).
 
+## Card pipeline
+
+In **Settings → Projects → a project → Card pipeline** (web and desktop), set where the project is deployed for testing and for production: the branch, the GitHub Actions workflow file that deploys it, and the address to test. Branches and files are filled in from the project’s `.github/workflows` when they are clear; check them and add the addresses. The switch stays off until both are filled in. The pipeline itself is the `esteira` [workflow](./workflows.md); without it installed, these values do nothing.
+
 ## Worktree settings
 
 Configure worktrees in **Settings → Worktrees** (environment default or project override):
