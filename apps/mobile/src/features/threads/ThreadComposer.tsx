@@ -198,10 +198,13 @@ export function PlannerBanner({ planner }: { planner: ThreadComposerProps["plann
         />
       </View>
       <Text className="text-sm text-foreground">
-        {planner.protection === "read-only"
+        {planner.readOnly
           ? gt`Read-only`
           : gt`The agent was told to wait for your approval, but can still change files.`}
       </Text>
+      {planner.modelPending && planner.protection ? (
+        <Text className="text-sm text-foreground">{gt`To approve, switch back to the current model or send a message with the selected model.`}</Text>
+      ) : null}
       {!planner.protection ? (
         <Text className="text-sm text-foreground">{gt`Choose an agent that supports proposed plans.`}</Text>
       ) : null}
@@ -213,6 +216,8 @@ export interface ThreadComposerProps {
   readonly planner: {
     planning: boolean;
     protection: PlannerProtection | undefined;
+    readOnly: boolean;
+    modelPending: boolean;
     disabled: boolean;
     pending: boolean;
     toggle: () => void;

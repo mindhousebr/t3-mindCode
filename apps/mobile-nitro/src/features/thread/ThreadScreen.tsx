@@ -1,5 +1,5 @@
 import { useQueuedRunEdit } from "../../state/threadRun.ts";
-import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { plannerComposerState } from "@t3tools/client-runtime/planner";
 import { plannerPendingAtom, runPlannerAction } from "@t3tools/client-runtime/planner-actions";
 import type { PlannerRef } from "@t3tools/contracts/planner";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
@@ -1394,12 +1394,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const sent = useAtomValue(threadSendsInFlightAtom(scopedThreadKey(threadRef)));
   const pick = useAtomValue(composerSettingsAtom(threadRef));
   const planning = projection?.thread.interactionMode === "plan";
-  const { plannerProtection } = plannerTurn(
-    "plan",
-    providers,
-    (pick.modelSelection ?? projection?.thread.modelSelection)?.instanceId,
-    shell?.runtime,
-  );
+  const { threadProtection, nextProtection, readOnly, modelPending, canApprove } =
+    plannerComposerState({
+      providers,
+      runtime: shell?.runtime,
+      threadModel: projection?.thread.modelSelection ?? shell?.modelSelection,
+      nextModel: pick.modelSelection,
+    });
   const plannerBusy =
     runControls.busy || activeWorkStartedAt !== null || runControls.queuedCount > 0;
   const editingMessage = useQueuedRunEdit(threadRef);
@@ -1426,7 +1427,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       )
     )
       return;
-    if ((!planning || approval) && !plannerProtection) {
+    if (approval && !canApprove) return;
+    if (!planning && !threadProtection) {
       alert(m(msg("Choose an agent that supports proposed plans.")), "");
       return;
     }
@@ -1438,7 +1440,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         ? { kind: "approve", ref: approval, messageId: MessageId.make(randomUUID()) }
         : planning
           ? { kind: "exit", ref: projection.thread.plannerReview?.ref }
-          : { kind: "enter", protection: plannerProtection! },
+          : { kind: "enter", protection: threadProtection! },
     );
     if (result?._tag === "Failure")
       alert(
@@ -1516,7 +1518,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <PlannerReviewContext.Provider
           value={
-            planning && projection && !plannerDisabled && !plannerBusy && plannerProtection
+            planning && projection && !plannerDisabled && !plannerBusy && canApprove
               ? {
                   projection,
                   approve: (ref) => void changePlanner(ref),
@@ -1615,7 +1617,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             workspaceMissing={missingWorkspace !== null}
             planner={{
               planning,
-              protection: plannerProtection,
+              protection: nextProtection,
+              readOnly,
+              modelPending,
               disabled: plannerDisabled,
               pending: plannerPending,
               toggle: () => void changePlanner(),

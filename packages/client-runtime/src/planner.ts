@@ -1,3 +1,5 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { canWhenClauseMatch } from "./keybindingWhen.ts";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -18,14 +20,17 @@ export interface PlannerTurn {
   readonly plannerProtection?: PlannerProtection;
 }
 
+type PlannerProvider = Pick<ServerProvider, "instanceId" | "planner">;
+type PlannerRuntime = {
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly lastErrorCode?: string | null;
+};
+
 export function plannerTurn(
   interactionMode: ProviderInteractionMode,
-  providers: readonly ServerProvider[] | null | undefined,
+  providers: readonly PlannerProvider[] | null | undefined,
   instanceId: ProviderInstanceId | null | undefined,
-  runtime?: {
-    readonly providerInstanceId: ProviderInstanceId;
-    readonly lastErrorCode?: string | null;
-  } | null,
+  runtime?: PlannerRuntime | null,
 ): PlannerTurn {
   if (interactionMode !== "plan") return { interactionMode };
   const plannerProtection = plannerProtectionFor(
@@ -33,6 +38,43 @@ export function plannerTurn(
     runtime?.providerInstanceId === instanceId ? runtime?.lastErrorCode : null,
   );
   return { interactionMode, ...(plannerProtection ? { plannerProtection } : {}) };
+}
+
+// Approval runs on the saved thread model. Switching provider instances waits for the next send.
+export function plannerComposerState({
+  providers,
+  runtime,
+  threadModel,
+  nextModel,
+}: {
+  providers: readonly PlannerProvider[] | null | undefined;
+  runtime?: PlannerRuntime | null | undefined;
+  threadModel: ModelSelection | null | undefined;
+  nextModel?: ModelSelection | null | undefined;
+}) {
+  const threadProtection = plannerTurn(
+    "plan",
+    providers,
+    threadModel?.instanceId,
+    runtime,
+  ).plannerProtection;
+  const modelPending = !!(
+    nextModel &&
+    threadModel &&
+    nextModel !== threadModel &&
+    !draftModelPickMatchesThread(nextModel, threadModel)
+  );
+  const nextProtection =
+    nextModel && nextModel.instanceId !== threadModel?.instanceId
+      ? plannerTurn("plan", providers, nextModel.instanceId, runtime).plannerProtection
+      : threadProtection;
+  return {
+    threadProtection,
+    nextProtection,
+    readOnly: threadProtection === "read-only" && nextProtection === "read-only",
+    modelPending,
+    canApprove: !!threadProtection && !modelPending,
+  };
 }
 
 export function plannerSendNeedsConfirmation(before: PlannerTurn, now: PlannerTurn) {
@@ -74,6 +116,8 @@ export function plannerKeyboardCommands(
   for (const { shortcut: s, whenAst } of bindings) {
     if (
       !canWhenClauseMatch(whenAst, {
+        isDesktop: false,
+        isMac: false,
         composerFocus: true,
         editableFocus: true,
         composerEmpty: editor.empty,

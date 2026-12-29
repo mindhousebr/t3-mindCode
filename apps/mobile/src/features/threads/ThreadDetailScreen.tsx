@@ -1,5 +1,5 @@
 import { MessageId } from "@t3tools/contracts/baseSchemas";
-import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { plannerComposerState } from "@t3tools/client-runtime/planner";
 import { plannerPendingAtom, runPlannerAction } from "@t3tools/client-runtime/planner-actions";
 import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
 import type { PlannerRef } from "@t3tools/contracts/planner";
@@ -280,6 +280,7 @@ import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
+  readonly plannerThreadModel?: EnvironmentThreadShell["modelSelection"];
   readonly plannerProjection?: ThreadOutline | null;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
@@ -1925,13 +1926,17 @@ function ThreadDetailBody(
   } satisfies Omit<ComponentProps<typeof ThreadFeed>, "feed">;
 
   const planning = props.selectedThread.interactionMode === "plan";
-  const { plannerProtection } = plannerTurn(
-    "plan",
-    props.serverConfig?.providers,
-    props.selectedThread.modelSelection.instanceId,
-    props.selectedThread.runtime,
-  );
   const projection = props.plannerProjection;
+  const { threadProtection, nextProtection, readOnly, modelPending, canApprove } =
+    plannerComposerState({
+      providers: props.serverConfig?.providers,
+      runtime: props.selectedThread.runtime,
+      threadModel:
+        projection?.thread.modelSelection ??
+        props.plannerThreadModel ??
+        props.selectedThread.modelSelection,
+      nextModel: props.selectedThread.modelSelection,
+    });
   const running =
     props.activeThreadBusy || props.activeWorkStartedAt !== null || props.isCompacting;
   const disabled =
@@ -1950,7 +1955,8 @@ function ThreadDetailBody(
         (composerSlotHidden && activeUserInputRequestId === null));
   const changePlanner = async (approval?: PlannerRef) => {
     if (disabled || (!planning && running)) return;
-    if ((!planning || approval) && !plannerProtection) {
+    if (approval && !canApprove) return;
+    if (!planning && !threadProtection) {
       Dialog.alert(gt`Choose an agent that supports proposed plans.`);
       return;
     }
@@ -1960,7 +1966,7 @@ function ThreadDetailBody(
           props.composerDraftKey,
           planning
             ? { interactionMode: undefined, plannerProtection: undefined }
-            : { interactionMode: "plan", plannerProtection },
+            : { interactionMode: "plan", plannerProtection: nextProtection },
         );
       composerEditorRef.current?.focus();
       return;
@@ -1981,7 +1987,7 @@ function ThreadDetailBody(
         ? { kind: "approve", ref: approval, messageId: MessageId.make(uuidv4()) }
         : planning
           ? { kind: "exit", ref: projection.thread.plannerReview?.ref }
-          : { kind: "enter", protection: plannerProtection! },
+          : { kind: "enter", protection: threadProtection! },
     );
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       Dialog.alert(
@@ -1992,7 +1998,9 @@ function ThreadDetailBody(
   };
   const planner = {
     planning,
-    protection: plannerProtection,
+    protection: nextProtection,
+    readOnly,
+    modelPending,
     disabled: disabled || (!planning && running),
     pending: plannerPending,
     toggle: () => void changePlanner(),
@@ -2039,7 +2047,7 @@ function ThreadDetailBody(
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <PlannerReviewContext
                     value={
-                      planning && projection && !disabled && !running && plannerProtection
+                      planning && projection && !disabled && !running && canApprove
                         ? {
                             projection,
                             approve: (ref) => void changePlanner(ref),

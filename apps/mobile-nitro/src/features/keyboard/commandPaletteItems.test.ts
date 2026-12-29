@@ -32,6 +32,20 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
       },
     } as const;
     expect(plannerKeyboardCommands([binding], editor)).toEqual(["togglePlanner:ms:p"]);
+    for (const platform of ["isDesktop", "isMac"]) {
+      const whenAst = {
+        type: "and",
+        left: { type: "identifier", name: "composerFocus" },
+        right: { type: "identifier", name: platform },
+      } as const;
+      expect(plannerKeyboardCommands([{ ...binding, whenAst }], editor)).toEqual([]);
+      expect(
+        plannerKeyboardCommands(
+          [{ ...binding, whenAst: { type: "not", node: whenAst.right } }],
+          editor,
+        ),
+      ).toEqual(["togglePlanner:ms:p"]);
+    }
     for (const blocked of [
       { menuOpen: true },
       { busy: true },

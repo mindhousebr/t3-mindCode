@@ -804,6 +804,8 @@ export const Composer = memo(function Composer(props: {
   readonly planner?: {
     planning: boolean;
     protection: PlannerProtection | undefined;
+    readOnly: boolean;
+    modelPending: boolean;
     disabled: boolean;
     pending: boolean;
     toggle: () => void;
@@ -2202,10 +2204,19 @@ export const Composer = memo(function Composer(props: {
         />
       </View>
       <Text fontSize={13} color={theme.foreground}>
-        {protection === "read-only"
+        {(props.planner?.readOnly ?? protection === "read-only")
           ? m(msg("Read-only"))
           : m(msg("The agent was told to wait for your approval, but can still change files."))}
       </Text>
+      {props.planner?.modelPending && protection ? (
+        <Text fontSize={13} color={theme.foreground}>
+          {m(
+            msg(
+              "To approve, switch back to the current model or send a message with the selected model.",
+            ),
+          )}
+        </Text>
+      ) : null}
       {!protection ? (
         <Text fontSize={13} color={theme.foreground}>
           {m(msg("Choose an agent that supports proposed plans."))}

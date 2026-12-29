@@ -4,7 +4,8 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resumeThread } from "./resumeThread.ts";
-import { plannerProtectionFor } from "../planner.ts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { plannerComposerState, plannerProtectionFor } from "../planner.ts";
 import {
   resolveThreadOutboxDeliveryAction,
   shouldRetryThreadOutboxDelivery,
@@ -42,6 +43,67 @@ function setup(options: { readonly startTurnFails?: boolean } = {}) {
 }
 
 describe("resumeThread", () => {
+  it("planner keeps the current agent warning and blocks approval until the new selection commits", () => {
+    const current = { instanceId: ProviderInstanceId.make("current"), model: "one" };
+    const next = { instanceId: ProviderInstanceId.make("next"), model: "two" };
+    const providers = [current, next].map(({ instanceId }) => ({
+      instanceId,
+      planner: { route: "native", structuredQuestions: true, protection: "read-only" } as const,
+    }));
+    const runtime = {
+      providerInstanceId: current.instanceId,
+      lastErrorCode: "planner-warning-required",
+    };
+    const pending = plannerComposerState({
+      providers,
+      runtime,
+      threadModel: current,
+      nextModel: next,
+    });
+    expect(pending).toMatchObject({
+      threadProtection: "advisory",
+      nextProtection: "read-only",
+      readOnly: false,
+      modelPending: true,
+      canApprove: false,
+    });
+    expect(
+      resolveThreadOutboxDeliveryAction({
+        isCreation: false,
+        threadExists: true,
+        shellStatus: "live",
+        environmentConnected: true,
+        interactionMode: "plan",
+        currentInteractionMode: "plan",
+        ...(pending.nextProtection ? { plannerProtection: pending.nextProtection } : {}),
+        effectiveProtection: "advisory",
+      }),
+    ).toBe("pause");
+    expect(
+      plannerComposerState({ providers, runtime, threadModel: next, nextModel: current }),
+    ).toMatchObject({
+      threadProtection: "read-only",
+      nextProtection: "advisory",
+      readOnly: false,
+      canApprove: false,
+    });
+    expect(
+      plannerComposerState({
+        providers,
+        runtime,
+        threadModel: next,
+        nextModel: { ...next, model: "three" },
+      }).canApprove,
+    ).toBe(false);
+    expect(
+      plannerComposerState({ providers, runtime, threadModel: next, nextModel: next }),
+    ).toMatchObject({ readOnly: true, modelPending: false, canApprove: true });
+    expect(plannerComposerState({ providers, runtime, threadModel: current })).toMatchObject({
+      readOnly: false,
+      modelPending: false,
+      canApprove: true,
+    });
+  });
   it("continues the limited run before resuming its held queue", async () => {
     const { calls, base } = setup();
     const result = await resumeThread({ ...base, resumableRunId: runId, queueHeld: true });

@@ -1692,6 +1692,7 @@ function ThreadRouteContent(
           )
         }
         canOperateThread={canOperateThread}
+        plannerThreadModel={selectedThread.modelSelection}
         plannerProjection={
           props.detailStatus === "live" &&
           !environmentUnconfirmed &&
