@@ -46,6 +46,7 @@ import { SettingsSection } from "./components/SettingsSection";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection";
+import { ProjectMindBrainSection } from "./ProjectMindBrainSection";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 import { leaveSettingsPage } from "./settings-navigation";
@@ -486,6 +487,18 @@ function ProjectOverviewContent(props: {
           />
         );
       })}
+      {props.members.map((member) => (
+        <ProjectMindBrainSection
+          key={`${member.environmentId}:${member.id}:mind`}
+          member={member}
+          checkoutLabel={
+            props.members.length > 1
+              ? (props.environments.find((entry) => entry.environmentId === member.environmentId)
+                  ?.label ?? member.workspaceRoot)
+              : member.workspaceRoot
+          }
+        />
+      ))}
       <SettingsSection title={gt({ context: "section heading for destructive actions" })`Danger`}>
         <SettingsActionRow
           icon="trash"

@@ -1,4 +1,5 @@
 import {
+  mindDiagnosisPrefix,
   maxMindDiagram,
   maxMindNote,
   subjects,
@@ -7,8 +8,7 @@ import {
 } from "@t3tools/contracts/mindBrain";
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectId, RunId } from "@t3tools/contracts/baseSchemas";
-import path from "node:path";
-import { realpath, lstat } from "node:fs/promises";
+import { safeSource, sourceDigests } from "./mindSources.ts";
 
 const normalize = (s: string) =>
   s
@@ -27,6 +27,8 @@ function category(name: string) {
   if (/documentacao/.test(value)) return subjects[6];
   return subjects[7];
 }
+export const isMindDiagnosis = (text: string) =>
+  text.startsWith(mindDiagnosisPrefix) || /^Mind Brain — diagnóstico do projeto atual/.test(text);
 export function completedDiagnosis(
   p: OrchestrationV2ThreadProjection,
   projectId: ProjectId,
@@ -45,7 +47,7 @@ export function completedDiagnosis(
   const run = p.runs.at(-1);
   if (run?.id !== runId || run.status !== "completed") return null;
   const first = p.messages.find((m) => m.role === "user");
-  if (!first?.text.startsWith("Mind Brain — diagnóstico do projeto atual")) return null;
+  if (!first || !isMindDiagnosis(first.text)) return null;
   const last = p.messages.findLast(
     (m) => m.role === "assistant" && m.runId === runId && !m.streaming,
   );
@@ -77,29 +79,18 @@ export function completedDiagnosis(
   const topic = category(focus);
   return ((topic !== "Geral" ? "## " + topic + "\n" : "") + text).slice(0, maxMindNote);
 }
-async function safeSource(root: string, ref: string) {
-  const file = ref.replace(/:\d+(?:-\d+)?$/, "");
-  const parts = file.split("/");
-  if (
-    ref.length > 240 ||
-    parts.some(
-      (s) =>
-        !s ||
-        s.startsWith(".") ||
-        /^(?:secrets?|credentials?|node_modules|storage|logs?|uploads?)$/i.test(s),
-    )
-  )
-    return false;
-  const full = path.join(root, ...parts);
-  if (!full.startsWith(root + path.sep)) return false;
-  try {
-    return (await realpath(full)) === full && (await lstat(full)).isFile();
-  } catch {
-    return false;
-  }
+export function citations(text: string) {
+  return [
+    ...new Set(
+      text.match(
+        /(?:[\w@()[\].-]+\/)*[\w@()[\].-]+\.(?:tsx?|jsx?|vue|md|css|scss|html|json|prisma|py|java|php|go|rs|sql|ya?ml|toml|rb|kt|cs|swift|gradle|dart|c|cpp|h|sh|xml|mod|txt)\b(?::\d+(?:-\d+)?)?/gi,
+      ) ?? [],
+    ),
+  ]
+    .filter(safeSource)
+    .slice(0, 6);
 }
 export async function splitDiagnosis(rootPath: string, note: string): Promise<MindEntry[]> {
-  const root = await realpath(rootPath);
   const entries = new Map<MindEntry["topic"], string>();
   const diagrams: { modules?: string; request?: string } = {};
   const lines = note.replaceAll("\r", "").split("\n");
@@ -138,23 +129,21 @@ export async function splitDiagnosis(rootPath: string, note: string): Promise<Mi
     const value = (header && category(header[1]!) !== "Geral" ? header[2] : line)?.trim();
     if (value) entries.set(topic, ((entries.get(topic) ?? "") + "\n" + value).trim());
   }
-  return Promise.all(
-    [...entries.entries()].map(async ([topic, body]) => {
-      const text = body.slice(0, 1200);
-      const candidates = [
-        ...new Set(
-          text.match(
-            /(?:[\w@()\[\].-]+\/)*[\w@()\[\].-]+\.(?:tsx?|jsx?|vue|md|css|scss|html|json|prisma|py|java|php|go|rs|sql|ya?ml)\b(?::\d+(?:-\d+)?)?/gi,
-          ) ?? [],
-        ),
-      ].slice(0, 6);
-      const valid = await Promise.all(candidates.map((s) => safeSource(root, s)));
-      return {
-        topic,
-        text,
-        sources: candidates.filter((_, i) => valid[i]),
-        ...(topic === "Fluxograma" && (diagrams.modules || diagrams.request) ? { diagrams } : {}),
-      };
-    }),
+  const drafts = [...entries].map(([topic, body]) => {
+    const text = body.slice(0, 1200);
+    return {
+      topic,
+      text,
+      sources: citations(text),
+      ...(topic === "Fluxograma" && (diagrams.modules || diagrams.request) ? { diagrams } : {}),
+    };
+  });
+  const valid = await sourceDigests(
+    rootPath,
+    drafts.flatMap((entry) => entry.sources),
   );
+  return drafts.map((entry) => ({
+    ...entry,
+    sources: entry.sources.filter((source) => Object.hasOwn(valid, source)),
+  }));
 }

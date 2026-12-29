@@ -2,6 +2,7 @@ import {
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
@@ -174,6 +175,51 @@ describe("RPC scope middleware", () => {
     }),
   );
 });
+
+it.effect(
+  "protects Mind Brain turn excerpts and shared preferences before reaching their handlers",
+  () =>
+    Effect.gen(function* () {
+      const tags = [WS_METHODS.mindRead, WS_METHODS.mindWrite] as const;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (tag): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, (typeof tags)[number]> =>
+            !(tags as ReadonlyArray<string>).includes(tag),
+        ),
+      );
+      const handlers = Layer.mergeAll(
+        group.toLayerHandler(WS_METHODS.mindRead, () => Effect.die("unexpected read")),
+        group.toLayerHandler(WS_METHODS.mindWrite, () => Effect.die("unexpected write")),
+      );
+      const projectId = ProjectId.make("mind-project");
+      const limited = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handlers,
+            RpcAuthorization.layer([
+              AuthFilesystemReadScope,
+              AuthSettingsWriteScope,
+              AuthFilesystemWriteScope,
+            ]),
+          ),
+        ),
+      );
+      const denied = {
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationReadScope,
+      };
+      expect(yield* limited[WS_METHODS.mindRead]({ projectId }).pipe(Effect.flip)).toMatchObject(
+        denied,
+      );
+      expect(
+        yield* limited[WS_METHODS.mindWrite]({
+          projectId,
+          revision: "v1",
+          change: { type: "preference", text: "Use plain language.", approved: true },
+        }).pipe(Effect.flip),
+      ).toMatchObject(denied);
+    }).pipe(Effect.scoped),
+);
 
 it.effect("allows issue reads but requires a source-control grant before commenting", () =>
   Effect.gen(function* () {

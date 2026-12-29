@@ -8,9 +8,11 @@ export const voicePage = {
 <script>
 const post = data => window.ReactNativeWebView.postMessage(data);
 const player = document.querySelector('audio');
-let mic, peer, closed=false;
+let mic, peer, meter, audio, closed=false;
 function closeCall(){
  closed=true;
+ clearInterval(meter);
+ if(audio)audio.close().catch(()=>{});
  if(mic) mic.getTracks().forEach(t=>t.stop());
  if(peer) peer.close();
  player.srcObject=null;
@@ -18,6 +20,25 @@ function closeCall(){
 function fail(reason){
  if(!closed)post(reason);
  closeCall();
+}
+function measure(){
+ try{
+   audio=new AudioContext();
+   const analyser=audio.createAnalyser();
+   analyser.fftSize=2048;
+   const samples=new Float32Array(analyser.fftSize);
+   audio.createMediaStreamSource(mic).connect(analyser);
+   audio.resume().catch(()=>{});
+   let level=0;
+   meter=setInterval(()=>{
+     analyser.getFloatTimeDomainData(samples);
+     let energy=0;
+     for(const s of samples)energy+=s*s;
+     const target=Math.min(1,Math.sqrt(energy/samples.length)*4);
+     level=target+(level-target)*Math.exp(-100/(target>level?75:200));
+     post('level:'+level.toFixed(3));
+   },100);
+ }catch{}
 }
 async function connect(){
  try{
@@ -28,7 +49,7 @@ async function connect(){
    peer.createDataChannel('oai-events');
    peer.ontrack=e=>{
      player.srcObject=new MediaStream([e.track]);
-     player.play().then(()=>post('live'),()=>fail('failed'));
+     player.play().then(()=>{post('live');if(!meter)measure()},()=>fail('failed'));
    };
    peer.onconnectionstatechange=()=>{
      if(['failed','closed','disconnected'].includes(peer.connectionState))fail('failed');
@@ -70,6 +91,9 @@ export class MobileVoiceMedia implements VoiceMedia {
         },
         () => this.events?.failed("microphone"),
       );
+    } else if (data.startsWith("level:")) {
+      const level = Number(data.slice(6));
+      if (level >= 0 && level <= 1) this.events.level(level);
     } else if (data.startsWith("offer:v=0")) this.events.offer(data.slice(6));
     else if (data === "live") this.events.connected();
     else this.events.failed(data === "microphone" ? "microphone" : "failed");

@@ -213,7 +213,7 @@ describe("DesktopLinuxUrlHandler", () => {
     for (const dir of ["/home/alice/Applications", '/home/al ice/My "100%" $Apps\\x']) {
       const previous = dir + "/" + from;
       const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
-        displayName: "T3 Code (Beta)",
+        displayName: "Mind Code",
         execTarget: previous,
         scheme: "t3code",
       });
@@ -304,7 +304,7 @@ describe("DesktopLinuxUrlHandler", () => {
     const execPath = process.execPath;
 
     return Effect.gen(function* () {
-      process.execPath = "/opt/T3 Code (Beta)/t3code";
+      process.execPath = "/opt/Mind Code/t3code";
       yield* runRegister(recorded, { environment: { appImagePath: Option.none() } });
 
       // xdg-open's generic path takes the first Exec word without unquoting it.

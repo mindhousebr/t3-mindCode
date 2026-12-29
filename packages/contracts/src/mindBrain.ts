@@ -28,6 +28,7 @@ export const subjects = [
   "Fluxograma",
 ] as const;
 export const maxMindNote = 16_000;
+export const mindDiagnosisPrefix = "Mind Brain. Diagnóstico do projeto atual";
 export const maxMindDiagram = 3_500;
 const diagramSource = Schema.String.check(
   Schema.isMinLength(1),
@@ -64,17 +65,70 @@ export const MindFolders = Schema.Struct({
   truncated: Schema.Boolean,
 });
 export const MindRead = Schema.Struct({ projectId: ProjectId });
+const Id = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(96));
+const Content = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(1200));
+const Preference = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(300));
+export const MindPreferences = Schema.Array(Preference).check(Schema.isMaxLength(12));
+const Origin = {
+  threadId: ThreadId,
+  runId: RunId,
+  at: Schema.String,
+  worktree: Schema.Boolean,
+};
+export const MindActivity = Schema.Struct({
+  ...Origin,
+  files: Schema.Array(Schema.String).check(Schema.isMaxLength(16)),
+  tests: Schema.Array(Schema.String).check(Schema.isMaxLength(6)),
+});
+export type MindActivity = typeof MindActivity.Type;
+export const MindItem = Schema.Struct({
+  ...Origin,
+  id: Id,
+  topic: Schema.Literals(subjects),
+  text: Content,
+  sources: MindEntry.fields.sources,
+  kind: Schema.Literals(["decision", "inference", "fact"]),
+  status: Schema.Literals(["pending", "approved", "obsolete"]),
+  stale: Schema.Boolean,
+  blocked: Schema.Boolean,
+  conflict: Schema.optionalKey(Schema.Array(Id)),
+});
+export type MindItem = typeof MindItem.Type;
 export const MindWrite = Schema.Struct({
   projectId: ProjectId,
   revision: Schema.String.check(Schema.isMaxLength(64)),
   change: Schema.Union([
-    Schema.Struct({ type: Schema.Literal("profile"), profile: MindProfile }),
+    Schema.Struct({
+      type: Schema.Literal("profile"),
+      profile: MindProfile,
+      revalidateNote: Schema.optionalKey(Schema.Boolean),
+    }),
     Schema.Struct({ type: Schema.Literal("practice"), key: Practice, approved: Schema.Boolean }),
     Schema.Struct({ type: Schema.Literal("forget") }),
     Schema.Struct({ type: Schema.Literal("capture"), threadId: ThreadId, runId: RunId }),
     Schema.Struct({ type: Schema.Literal("approve") }),
     Schema.Struct({ type: Schema.Literal("remove"), topic: Schema.Literals(subjects) }),
     Schema.Struct({ type: Schema.Literal("discard") }),
+    Schema.Struct({ type: Schema.Literal("learning"), enabled: Schema.Boolean }),
+    Schema.Struct({
+      type: Schema.Literal("review"),
+      ids: Schema.Array(Id).check(Schema.isMinLength(1), Schema.isMaxLength(48)),
+      action: Schema.Literals(["approve", "dismiss"]),
+      keepBoth: Schema.optionalKey(Schema.Boolean),
+      text: Schema.optionalKey(Content),
+    }),
+    Schema.Struct({
+      type: Schema.Literal("knowledge"),
+      id: Id,
+      action: Schema.Literals(["edit", "obsolete", "forget", "revalidate"]),
+      text: Schema.optionalKey(Content),
+    }),
+    Schema.Struct({ type: Schema.Literal("restore"), id: Id }),
+    Schema.Struct({
+      type: Schema.Literal("preference"),
+      text: Preference,
+      approved: Schema.Boolean,
+    }),
   ]),
 });
 export type MindWrite = typeof MindWrite.Type;
@@ -84,6 +138,17 @@ export const MindSuggestion = Schema.Struct({
   fingerprint: Schema.String.check(Schema.isMaxLength(64)),
 });
 export const MindSnapshot = Schema.Struct({
+  batchIds: Schema.optionalKey(Schema.Array(Id).check(Schema.isMaxLength(48))),
+  learning: Schema.optionalKey(Schema.Boolean),
+  recent: Schema.optionalKey(Schema.Array(MindActivity)),
+  items: Schema.optionalKey(Schema.Array(MindItem)),
+  staleTopics: Schema.optionalKey(Schema.Array(Schema.Literals(subjects))),
+  obsoleteTopics: Schema.optionalKey(Schema.Array(Schema.Literals(subjects))),
+  noteStale: Schema.optionalKey(Schema.Boolean),
+  preferences: Schema.optionalKey(MindPreferences),
+  history: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ id: Id, at: Schema.String, summary: Schema.String })),
+  ),
   profile: MindProfile,
   suggestion: Schema.NullOr(MindSuggestion),
   facts: Schema.Array(

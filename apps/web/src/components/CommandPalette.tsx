@@ -63,6 +63,7 @@ import {
   AppWindowIcon,
   ArrowLeftIcon,
   BotIcon,
+  BrainCircuitIcon,
   GitBranchIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
@@ -1599,7 +1600,7 @@ function OpenCommandPaletteDialog(props: {
       value: "action:triage",
       searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
       title: gt`Triage an issue`,
-      description: gt`An agent investigates a T3 Code problem and helps file an issue`,
+      description: gt`An agent investigates a Mind Code problem and helps file an issue`,
       icon: <BugIcon className={ITEM_ICON_CLASS} />,
       run: () => startTriage(triageEnvironmentId),
     });
@@ -2038,7 +2039,7 @@ function OpenCommandPaletteDialog(props: {
       "openclaw",
       "hermes",
     ],
-    title: gt`Use T3 Code in another app (MCP)`,
+    title: gt`Use Mind Code in another app (MCP)`,
     icon: <PlugIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       openUseInAnotherApp(
@@ -2110,6 +2111,16 @@ function OpenCommandPaletteDialog(props: {
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
       await navigate({ to: "/settings" });
+    },
+  });
+  actionItems.push({
+    kind: "action",
+    value: "action:mind-memory",
+    searchTerms: ["mind brain", "memory", "knowledge", "learning", "inbox"],
+    title: gt`Open project memory`,
+    icon: <BrainCircuitIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/memory" });
     },
   });
 

@@ -1,0 +1,682 @@
+import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  eligibleMindIds,
+  mindConflict,
+  mindInbox,
+  mindProfileChange,
+  mindSections,
+} from "@t3tools/client-runtime/mindBrain";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { MindActivity, MindItem, MindSnapshot, MindWrite } from "@t3tools/contracts/mindBrain";
+import { msg, useMessages } from "gt-react-native";
+import { useRef, useState, type ReactNode } from "react";
+import { View } from "react-native";
+
+import { AppText as Text, AppTextInput } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import * as Dialog from "../../components/ui/Dialog";
+import { ListActionRow } from "../../components/ui/ListActionRow";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScope } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsSection } from "./components/SettingsSection";
+import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
+
+const topics = {
+  Arquitetura: msg("Architecture"),
+  Interface: msg("Interface"),
+  Negócio: msg("Business rules"),
+  Segurança: msg("Security"),
+  Reaproveitamento: msg("Reuse"),
+  Testes: msg("Tests"),
+  Documentação: msg("Documentation"),
+  Geral: msg("General"),
+  Fluxograma: msg("Flowchart"),
+} as const;
+
+const kinds = {
+  decision: msg("Decision"),
+  inference: msg("Inference"),
+  fact: msg("Fact"),
+} as const;
+
+type MindChange = MindWrite["change"];
+type SaveMind = (change: MindChange) => Promise<boolean>;
+type MindTab = "review" | "knowledge" | "activity" | "preferences";
+
+export function ProjectMindBrainSection({
+  member,
+  checkoutLabel,
+}: {
+  readonly member: EnvironmentProject;
+  readonly checkoutLabel: string;
+}) {
+  const m = useMessages();
+  const [open, setOpen] = useState(false);
+  const canReadFiles = useEnvironmentScope(member.environmentId, AuthFilesystemReadScope);
+  const canReadThreads = useEnvironmentScope(member.environmentId, AuthOrchestrationReadScope);
+  if (!canReadFiles || !canReadThreads) return null;
+  return (
+    <SettingsSection separated>
+      <ListActionRow
+        icon="brain"
+        label={open ? m(msg("Close Mind Brain")) : m(msg("Mind Brain"))}
+        description={checkoutLabel}
+        onPress={() => setOpen(!open)}
+      />
+      {open ? <MindBrain member={member} /> : null}
+    </SettingsSection>
+  );
+}
+
+function MindBrain({ member }: { readonly member: EnvironmentProject }) {
+  const m = useMessages();
+  const { environmentId, id: projectId } = member;
+  const canWrite = useAtomValue(filesystemEnvironment.mindWrite.permissionAtom(environmentId));
+  const query = useEnvironmentQuery(
+    filesystemEnvironment.mindRead({ environmentId, input: { projectId } }),
+  );
+  const write = useAtomCommand(filesystemEnvironment.mindWrite, { reportFailure: false });
+  const [tab, setTab] = useState<MindTab>("review");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const saving = useRef(false);
+  const data = query.data;
+  const disabled = !canWrite || busy || query.isPending || query.error !== null;
+  const save: SaveMind = async (change) => {
+    if (!data || disabled || saving.current) return false;
+    saving.current = true;
+    setBusy(true);
+    setError(null);
+    const report = (failure: unknown) =>
+      setError(errorDisplayMessage(failure, m) ?? m(msg("Could not update Mind Brain.")));
+    let ok = false;
+    try {
+      const result = await write({
+        environmentId,
+        input: { projectId, revision: data.revision, change },
+      });
+      if (result._tag === "Failure") report(squashAtomCommandFailure(result));
+      else ok = true;
+    } catch (error) {
+      report(error);
+    }
+    saving.current = false;
+    query.refresh();
+    setBusy(false);
+    return ok;
+  };
+  return (
+    <>
+      <ListActionRow
+        icon="arrow.clockwise"
+        label={m(msg("Refresh"))}
+        loading={query.isPending || busy}
+        onPress={() => {
+          setError(null);
+          query.refresh();
+        }}
+      />
+      {query.error || error ? (
+        <Text accessibilityLiveRegion="polite" className="px-4 py-2 text-danger-foreground">
+          {query.error ?? error}
+        </Text>
+      ) : null}
+      {data ? (
+        <>
+          <SettingsSwitchRow
+            label={m(msg("Use project memory"))}
+            subtitle={m(msg("Include approved knowledge in project chats."))}
+            value={data.profile.enabled}
+            disabled={disabled}
+            onValueChange={(enabled) => void save(mindProfileChange(data, enabled))}
+          />
+          <SettingsSwitchRow
+            label={m(msg("Learn from chats"))}
+            subtitle={m(msg("Collect suggestions for your review after completed runs."))}
+            value={data.learning ?? true}
+            disabled={disabled}
+            onValueChange={(enabled) => void save({ type: "learning", enabled })}
+          />
+          {!canWrite ? (
+            <MindCard lines={[m(msg("This connection has read-only access to Mind Brain."))]} />
+          ) : null}
+          <View className="px-4 py-2">
+            <SegmentedControl<MindTab>
+              options={[
+                { value: "review", label: m(msg("Review")) },
+                { value: "knowledge", label: m(msg("Knowledge")) },
+                { value: "activity", label: m(msg("Activity")) },
+                { value: "preferences", label: m(msg("Preferences")) },
+              ]}
+              selected={tab}
+              role="tab"
+              onSelect={setTab}
+            />
+          </View>
+          {tab === "review" ? <Review data={data} save={save} disabled={disabled} /> : null}
+          {tab === "knowledge" ? <Knowledge data={data} save={save} disabled={disabled} /> : null}
+          {tab === "activity" ? <Activity data={data} save={save} disabled={disabled} /> : null}
+          {tab === "preferences" ? (
+            <Preferences data={data} save={save} disabled={disabled} />
+          ) : null}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function MindCard({
+  title,
+  lines,
+  children,
+}: {
+  readonly title?: string;
+  readonly lines: readonly (string | null)[];
+  readonly children?: ReactNode;
+}) {
+  return (
+    <View className="gap-2 px-4 py-3">
+      {title ? (
+        <Text accessibilityRole="header" className="font-t3-semibold text-foreground">
+          {title}
+        </Text>
+      ) : null}
+      <Text className="text-sm leading-normal text-foreground-muted" selectable>
+        {lines.filter(Boolean).join("\n")}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+function ActionButtons({ children }: { readonly children: ReactNode }) {
+  return <View className="flex-row flex-wrap gap-2">{children}</View>;
+}
+
+function OriginLines({
+  origin,
+}: {
+  readonly origin: Pick<MindItem, "at" | "threadId" | "runId" | "worktree">;
+}) {
+  const m = useMessages();
+  const { at, threadId, runId, worktree } = origin;
+  return (
+    <Text className="text-xs leading-normal text-foreground-muted" selectable>
+      {[
+        [
+          new Date(at).toLocaleString(),
+          worktree ? m(msg("Worktree")) : m(msg("Project checkout")),
+        ].join(" · "),
+        m(msg`Thread ${{ threadId }}`),
+        m(msg`Run ${{ runId }}`),
+      ].join("\n")}
+    </Text>
+  );
+}
+
+function Review({
+  data,
+  save,
+  disabled,
+}: {
+  readonly data: MindSnapshot;
+  readonly save: SaveMind;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const { pending } = mindInbox(data);
+  const [drafts, setDrafts] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const eligible = eligibleMindIds(data).filter((id) => !drafts.has(id));
+  const edit = (id: string, text: string | null) =>
+    setDrafts((previous) => {
+      const next = new Map(previous);
+      if (text === null) next.delete(id);
+      else next.set(id, text);
+      return next;
+    });
+  const suggestion = data.suggestion;
+  return (
+    <>
+      {suggestion ? (
+        <MindCard
+          title={m(msg("Pending diagnosis"))}
+          lines={[
+            suggestion.fingerprint !== data.fingerprint
+              ? m(msg("Project files changed after this diagnosis."))
+              : null,
+            suggestion.entries?.length ? null : suggestion.note,
+            ...(suggestion.entries ?? []).flatMap((entry) => [
+              m(topics[entry.topic]),
+              entry.text,
+              entry.diagrams?.modules ?? null,
+              entry.diagrams?.request ?? null,
+              ...entry.sources,
+            ]),
+          ]}
+        >
+          <ActionButtons>
+            <Button
+              label={m(msg("Approve diagnosis"))}
+              tone="primary"
+              disabled={
+                disabled ||
+                suggestion.fingerprint !== data.fingerprint ||
+                !suggestion.entries?.length
+              }
+              onPress={() => void save({ type: "approve" })}
+            />
+            <Button
+              label={m(msg("Discard"))}
+              disabled={disabled}
+              onPress={() => void save({ type: "discard" })}
+            />
+          </ActionButtons>
+        </MindCard>
+      ) : null}
+      {pending.length === 0 && !suggestion ? (
+        <MindCard lines={[m(msg("No suggestions to review."))]} />
+      ) : null}
+      {eligible.length > 1 ? (
+        <ListActionRow
+          icon="checkmark.circle"
+          label={m(msg`Approve eligible suggestions (${{ count: eligible.length }})`)}
+          disabled={disabled}
+          onPress={() => void save({ type: "review", ids: eligible, action: "approve" })}
+        />
+      ) : null}
+      {pending.map((item) => (
+        <PendingItem
+          key={item.id}
+          item={item}
+          conflict={item.conflict ? mindConflict(data, item.conflict) : undefined}
+          draft={drafts.get(item.id) ?? null}
+          setDraft={(text) => edit(item.id, text)}
+          save={save}
+          disabled={disabled}
+        />
+      ))}
+    </>
+  );
+}
+
+function PendingItem({
+  item,
+  conflict,
+  draft,
+  setDraft,
+  save,
+  disabled,
+}: {
+  readonly item: MindItem;
+  readonly conflict: string | undefined;
+  readonly draft: string | null;
+  readonly setDraft: (text: string | null) => void;
+  readonly save: SaveMind;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const approvalDisabled = disabled || item.blocked || item.stale || draft?.trim() === "";
+  const review = (action: "approve" | "dismiss", keepBoth = false) =>
+    void save({
+      type: "review",
+      ids: [item.id],
+      action,
+      ...(action === "approve" && draft !== null ? { text: draft.trim() } : {}),
+      ...(keepBoth ? { keepBoth } : {}),
+    }).then((ok) => {
+      if (ok && draft !== null) setDraft(null);
+    });
+  return (
+    <MindCard
+      title={m(topics[item.topic])}
+      lines={[
+        m(kinds[item.kind]),
+        draft === null ? item.text : null,
+        ...item.sources,
+        item.blocked ? m(msg("Evidence must match the project checkout before approval.")) : null,
+        item.stale ? m(msg("Evidence has changed.")) : null,
+        item.conflict ? m(msg("Possible conflict with approved knowledge")) : null,
+        conflict ?? null,
+      ]}
+    >
+      <OriginLines origin={item} />
+      {draft !== null ? (
+        <MindTextInput
+          label={m(msg("Suggestion text"))}
+          value={draft}
+          maxLength={1200}
+          disabled={disabled}
+          onChange={setDraft}
+        />
+      ) : null}
+      <ActionButtons>
+        <Button
+          label={item.conflict ? m(msg("Approve and replace")) : m(msg("Approve"))}
+          tone="primary"
+          disabled={approvalDisabled}
+          onPress={() => review("approve")}
+        />
+        {item.conflict ? (
+          <Button
+            label={m(msg("Approve and keep both"))}
+            disabled={approvalDisabled}
+            onPress={() => review("approve", true)}
+          />
+        ) : null}
+        {!item.blocked && !item.stale ? (
+          <Button
+            label={draft === null ? m(msg("Edit")) : m(msg("Cancel"))}
+            disabled={disabled}
+            onPress={() => setDraft(draft === null ? item.text : null)}
+          />
+        ) : null}
+        <Button label={m(msg("Dismiss"))} disabled={disabled} onPress={() => review("dismiss")} />
+      </ActionButtons>
+    </MindCard>
+  );
+}
+
+type SavedEntry = ReturnType<typeof mindSections>[number] | MindItem;
+
+function Knowledge({
+  data,
+  save,
+  disabled,
+}: {
+  readonly data: MindSnapshot;
+  readonly save: SaveMind;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const entries = [...mindSections(data), ...mindInbox(data).saved];
+  const forget = m(msg("Forget project memory"));
+  return (
+    <>
+      {data.profile.note ? (
+        <MindCard
+          title={m(msg("Project note"))}
+          lines={[
+            data.profile.note,
+            (data.noteStale ?? data.profile.fingerprint !== data.fingerprint)
+              ? m(msg("Needs revalidation"))
+              : null,
+          ]}
+        >
+          {data.noteStale ? (
+            <ActionButtons>
+              <Button
+                label={m(msg("Revalidate"))}
+                disabled={disabled}
+                onPress={() =>
+                  void save(mindProfileChange(data, data.profile.enabled, data.profile.note))
+                }
+              />
+            </ActionButtons>
+          ) : null}
+        </MindCard>
+      ) : null}
+      {entries.length === 0 && !data.profile.note ? (
+        <MindCard lines={[m(msg("No approved knowledge yet."))]} />
+      ) : null}
+      {entries.map((entry) => (
+        <SavedItem key={entry.id} entry={entry} save={save} disabled={disabled} />
+      ))}
+      <ListActionRow
+        icon="trash"
+        label={forget}
+        tone="danger"
+        disabled={disabled}
+        onPress={() =>
+          void Dialog.confirm({
+            title: forget,
+            message: m(
+              msg("Delete the project’s memory, suggestions and history from this checkout?"),
+            ),
+            confirmText: forget,
+            destructive: true,
+            onConfirm: () => void save({ type: "forget" }),
+          })
+        }
+      />
+    </>
+  );
+}
+
+function SavedItem({
+  entry,
+  save,
+  disabled,
+}: {
+  readonly entry: SavedEntry;
+  readonly save: SaveMind;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const [draft, setDraft] = useState<string | null>(null);
+  const obsolete = entry.status === "obsolete";
+  const forget = m(msg("Forget"));
+  return (
+    <MindCard
+      title={m(topics[entry.topic])}
+      lines={[
+        "kind" in entry ? m(kinds[entry.kind]) : null,
+        draft === null ? entry.text : null,
+        "diagrams" in entry ? (entry.diagrams?.modules ?? null) : null,
+        "diagrams" in entry ? (entry.diagrams?.request ?? null) : null,
+        entry.stale ? m(msg("Needs revalidation")) : null,
+        obsolete ? m(msg("Obsolete")) : null,
+        ...entry.sources,
+      ]}
+    >
+      {"worktree" in entry ? <OriginLines origin={entry} /> : null}
+      {draft !== null ? (
+        <MindTextInput
+          label={m(msg("Knowledge text"))}
+          value={draft}
+          maxLength={1200}
+          disabled={disabled}
+          onChange={setDraft}
+        />
+      ) : null}
+      <ActionButtons>
+        {draft === null ? (
+          <Button label={m(msg("Edit"))} disabled={disabled} onPress={() => setDraft(entry.text)} />
+        ) : (
+          <>
+            <Button
+              label={m(msg("Save"))}
+              tone="primary"
+              disabled={disabled || draft.trim() === ""}
+              onPress={() =>
+                void save({
+                  type: "knowledge",
+                  id: entry.id,
+                  action: "edit",
+                  text: draft.trim(),
+                }).then((ok) => {
+                  if (ok) setDraft(null);
+                })
+              }
+            />
+            <Button label={m(msg("Cancel"))} disabled={disabled} onPress={() => setDraft(null)} />
+          </>
+        )}
+        {entry.stale || obsolete ? (
+          <Button
+            label={m(msg("Revalidate"))}
+            disabled={disabled}
+            onPress={() => void save({ type: "knowledge", id: entry.id, action: "revalidate" })}
+          />
+        ) : null}
+        {!obsolete ? (
+          <Button
+            label={m(msg("Mark obsolete"))}
+            disabled={disabled}
+            onPress={() => void save({ type: "knowledge", id: entry.id, action: "obsolete" })}
+          />
+        ) : null}
+        <Button
+          label={forget}
+          disabled={disabled}
+          onPress={() =>
+            void Dialog.confirm({
+              title: forget,
+              message: m(msg("Remove this knowledge from project memory?")),
+              confirmText: forget,
+              destructive: true,
+              onConfirm: () => void save({ type: "knowledge", id: entry.id, action: "forget" }),
+            })
+          }
+        />
+      </ActionButtons>
+    </MindCard>
+  );
+}
+
+function Activity({
+  data,
+  save,
+  disabled,
+}: {
+  readonly data: MindSnapshot;
+  readonly save: SaveMind;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const restore = m(msg("Restore"));
+  return (
+    <>
+      <MindCard
+        title={m(msg("Recent activity"))}
+        lines={data.recent?.length ? [] : [m(msg("No recent activity."))]}
+      />
+      {data.recent?.map((activity: MindActivity) => (
+        <MindCard
+          key={activity.runId}
+          lines={[
+            ...(activity.files.length ? [m(msg("Changed files")), ...activity.files] : []),
+            ...(activity.tests.length ? [m(msg("Recorded tests")), ...activity.tests] : []),
+          ]}
+        >
+          <OriginLines origin={activity} />
+        </MindCard>
+      ))}
+      <MindCard
+        title={m(msg("History"))}
+        lines={data.history?.length ? [] : [m(msg("No saved versions."))]}
+      />
+      {data.history?.map((version) => (
+        <MindCard
+          key={version.id}
+          title={new Date(version.at).toLocaleString()}
+          lines={[version.summary]}
+        >
+          <Button
+            label={restore}
+            disabled={disabled}
+            onPress={() =>
+              void Dialog.confirm({
+                title: restore,
+                message: m(msg("Restore project memory to this version?")),
+                confirmText: restore,
+                onConfirm: () => void save({ type: "restore", id: version.id }),
+              })
+            }
+          />
+        </MindCard>
+      ))}
+    </>
+  );
+}
+
+function Preferences({
+  data,
+  save,
+  disabled,
+}: {
+  readonly data: MindSnapshot;
+  readonly save: SaveMind;
+  readonly disabled: boolean;
+}) {
+  const m = useMessages();
+  const [text, setText] = useState("");
+  const preferences = data.preferences ?? [];
+  return (
+    <>
+      <MindCard
+        title={m(msg("Global preferences"))}
+        lines={[
+          m(msg("These preferences apply across projects that use Mind Brain on this host.")),
+        ]}
+      >
+        {preferences.length < 12 ? (
+          <>
+            <MindTextInput
+              label={m(msg("New preference"))}
+              value={text}
+              maxLength={300}
+              disabled={disabled}
+              onChange={setText}
+            />
+            <Button
+              label={m(msg("Add global preference"))}
+              tone="primary"
+              disabled={disabled || text.trim() === ""}
+              onPress={() =>
+                void save({ type: "preference", text: text.trim(), approved: true }).then((ok) => {
+                  if (ok) setText("");
+                })
+              }
+            />
+          </>
+        ) : (
+          <Text className="text-sm text-foreground-muted">
+            {m(msg("Global preference limit reached."))}
+          </Text>
+        )}
+      </MindCard>
+      {preferences.map((preference) => (
+        <MindCard key={preference} lines={[preference]}>
+          <Button
+            label={m(msg("Revoke preference"))}
+            disabled={disabled}
+            onPress={() => void save({ type: "preference", text: preference, approved: false })}
+          />
+        </MindCard>
+      ))}
+    </>
+  );
+}
+
+function MindTextInput({
+  label,
+  value,
+  maxLength,
+  disabled,
+  onChange,
+}: {
+  readonly label: string;
+  readonly value: string;
+  readonly maxLength: number;
+  readonly disabled: boolean;
+  readonly onChange: (value: string) => void;
+}) {
+  return (
+    <AppTextInput
+      accessibilityLabel={label}
+      placeholder={label}
+      value={value}
+      maxLength={maxLength}
+      editable={!disabled}
+      onChangeText={onChange}
+      multiline
+      className="min-h-20 rounded-xl border-continuous bg-card px-3 py-2 text-base text-foreground"
+    />
+  );
+}

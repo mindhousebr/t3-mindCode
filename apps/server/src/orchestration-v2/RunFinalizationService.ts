@@ -1,5 +1,6 @@
 import { CheckpointScopeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
@@ -7,6 +8,10 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as ServerConfig from "../config.ts";
+import { collectCompletedTurn } from "../mindBrain.ts";
+import { isMindDiagnosis } from "../mindAnalysis.ts";
+import { activityFromTurn } from "../mindLearning.ts";
 
 import * as ProjectEnrichment from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -35,6 +40,11 @@ export class RunFinalizationRefreshError extends Schema.TaggedError<RunFinalizat
 ) {}
 
 export class RunFinalizationObserver extends Context.Reference<{
+  readonly learn?: (input: {
+    readonly cwd: string;
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<void>;
   readonly refreshAfterTurn: (projectId: ProjectId) => Effect.Effect<void>;
   readonly refresh: (input: {
     readonly cwd: string;
@@ -90,6 +100,11 @@ const make = Effect.gen(function* () {
       );
     const cwd = refresh.scopes.find((scope) => scope.id === input.scopeId)?.cwd;
     if (cwd !== undefined) {
+      if (observer.learn) {
+        yield* observer
+          .learn({ cwd, threadId: input.threadId, runId: input.runId })
+          .pipe(FiberSet.run(refreshes));
+      }
       // The refresh only updates the display, so the thread's next turn must not wait for it.
       // Never replaced by a newer one: back-to-back turns would interrupt each before it publishes.
       yield* observer.refresh({ cwd, threadId: input.threadId, runId: input.runId }).pipe(
@@ -132,6 +147,7 @@ export const layerObserver = Layer.effect(
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const pullRequests = yield* PullRequestService.PullRequestService;
     const projects = yield* ProjectService.ProjectService;
+    const config = yield* ServerConfig.ServerConfig;
     const enrichment = yield* ProjectEnrichment.ProjectEnrichmentService;
     const pullRequestLookups = yield* FiberMap.make<string>();
     const repositoryRefreshes = yield* FiberMap.make<ThreadId>();
@@ -163,6 +179,77 @@ export const layerObserver = Layer.effect(
         ),
     );
     return {
+      learn: Effect.fn("MindBrain.learnCompletedTurn")(
+        function* ({ cwd, threadId, runId }) {
+          const run = yield* projections.getRun(threadId, runId);
+          if (
+            run?.status !== "completed" ||
+            !run.completedAt ||
+            run.permissionDenied ||
+            run.delegatedCompletion ||
+            run.manualContinuationOfRunId ||
+            run.restartContinuationOfRunId ||
+            run.usageLimitContinuationOfRunId
+          )
+            return;
+          const thread = yield* projections.getThread(threadId);
+          if (
+            thread.deletedAt ||
+            thread.archivedAt ||
+            thread.lineage.sideChat ||
+            (thread.lineage.parentThreadId && !thread.delegatedFrom)
+          )
+            return;
+          const message = yield* projections.getRunMessage(threadId, runId);
+          if (
+            !message ||
+            message.role !== "user" ||
+            message.idleCompaction ||
+            message.workflowScript ||
+            message.notification ||
+            message.linkedSender ||
+            message.delegatedCompletion ||
+            message.text.trim().startsWith("/") ||
+            isMindDiagnosis(message.text.trim())
+          )
+            return;
+          const project = yield* projects.getById(thread.projectId);
+          if (Option.isNone(project) || project.value.archivedAt || project.value.deletedAt) return;
+          const row = project.value;
+          const items = yield* projections.getTurnItemTail(threadId, {
+            runIds: [runId],
+            types: ["assistant_message", "checkpoint", "command_execution", "file_change"],
+            limit: 32,
+          });
+          const { activity, reply } = activityFromTurn(
+            {
+              threadId,
+              runId,
+              at: DateTime.formatIso(run.completedAt),
+              worktree: !!thread.worktreePath,
+            },
+            items,
+            cwd,
+          );
+          const user =
+            thread.delegatedFrom || message.senderThreadId || message.scheduledTaskId
+              ? ""
+              : message.text;
+          yield* collectCompletedTurn(
+            config.stateDir,
+            { ...row, projectId: row.id },
+            cwd,
+            thread.worktreePath,
+            { activity, reply, user },
+          );
+        },
+        (effect) =>
+          effect.pipe(
+            Effect.catch(() =>
+              Effect.logWarning("Could not collect Mind Brain suggestions for the completed turn."),
+            ),
+          ),
+      ),
       refreshAfterTurn: pullRequests.refreshAfterTurn,
       // A project can track dozens of repositories, so the next turn must not wait for them all.
       // A newer turn's refresh replaces a running one, so an older read cannot publish last, and

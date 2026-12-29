@@ -1,7 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { Plural, T, Var, useGT, useMessages } from "gt-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { mindProfileChange } from "@t3tools/client-runtime/mindBrain";
+import { CommandId, ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -11,10 +13,10 @@ import { useQuietThreadShell } from "../state/entities";
 
 import WorkflowThreadPane from "../components/workflows/WorkflowThreadPane";
 import { MindFlowcharts } from "../components/MindFlowcharts";
-import { newThreadId } from "../lib/utils";
+import { cn, newThreadId, randomUUID } from "../lib/utils";
 
 import { FolderIcon, GitBranchIcon, ChevronRightIcon, MessagesSquareIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   BrainCircuitIcon,
   DatabaseIcon,
@@ -25,31 +27,54 @@ import {
   BookOpenIcon,
   FileCode2Icon,
 } from "lucide-react";
-import { AuthSettingsWriteScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  AuthFilesystemWriteScope,
+} from "@t3tools/contracts/auth";
 import {
   baseline,
+  mindDiagnosisPrefix,
   practices,
   type Practice,
   type MindSnapshot,
-  type MindWrite,
   type MindEntry,
 } from "@t3tools/contracts/mindBrain";
 import { selectFacts } from "@t3tools/shared/mindBrain";
+import { selectKnowledge } from "@t3tools/shared/mindKnowledge";
 import { isElectron } from "../env";
+import {
+  MindApprovedKnowledge,
+  MindEnvironmentPreferences,
+  MindReview,
+  MindTopic,
+  type SaveMind,
+} from "../components/MindKnowledge";
 import { useSettingsProjectGroups } from "../components/settings/useSettingsProjectGroups";
 import type { SidebarProjectGroupMember } from "../sidebarProjectGrouping";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
 import { SidebarInset, SidebarTrigger } from "../components/ui/sidebar";
 import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select";
+import { Textarea } from "../components/ui/textarea";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
-import { useEnvironmentQuery } from "../state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useEnvironmentScope } from "../state/session";
+import { textDirection } from "../textDirection";
 import "./memory.css";
 
 export const Route = createFileRoute("/_chat/memory")({ component: MemoryPage });
 
 function MemoryPage() {
+  const gt = useGT();
   const groups = useSettingsProjectGroups();
   const options = groups.flatMap((group) =>
     group.memberProjects
@@ -62,36 +87,63 @@ function MemoryPage() {
   return (
     <SidebarInset className="h-dvh min-h-0 overflow-hidden">
       <WorkspacePageHeader electron={isElectron} className="border-b">
-        <SidebarTrigger className="no-drag" />
+        <SidebarTrigger />
         <BrainCircuitIcon className="size-4" />
-        <span className="text-sm font-medium">Memória</span>
+        <span className="text-sm font-medium">
+          <T>Memory</T>
+        </span>
       </WorkspacePageHeader>
-      <div className="min-h-0 flex-1 overflow-auto">
-        <div className="mind-page">
+      <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto">
+        <div className="@container mx-auto max-w-[2100px] p-3.5 md:p-5 text-sm text-foreground [&_h2]:mb-1.5 [&_h2]:flex [&_h2]:items-center [&_h2]:gap-2 [&_h2]:text-base [&_h2]:font-semibold [&_h2>svg]:size-4 [&_h2>svg]:shrink-0 [&_h2>svg]:text-success-foreground [&_p]:text-sm [&_p]:wrap-anywhere [&_p]:text-muted-foreground">
           <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
             <div>
-              <h1>Mind Brain</h1>
-              <p>Veja o que o agente recebe em cada projeto.</p>
+              <h1 className="text-3xl font-semibold tracking-tight">
+                <T>Mind Brain</T>
+              </h1>
+              <p>
+                <T>Review the knowledge your agent can use in this project.</T>
+              </p>
             </div>
-            <label className="min-w-0 max-w-full">
-              <span className="mind-label">Projeto ativo</span>
-              <select
-                aria-label="Projeto ativo"
-                className="mind-field"
-                value={selected?.member.physicalProjectKey ?? ""}
-                onChange={(e) => {
-                  pick(e.target.value);
-                  sessionStorage.setItem("mind.project", e.target.value);
+            <div className="w-80 max-w-full space-y-1">
+              <span className="block text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+                <T>Active project</T>
+              </span>
+              <Select
+                value={selected?.member.physicalProjectKey ?? null}
+                onValueChange={(value) => {
+                  if (!value) return;
+                  pick(value);
+                  sessionStorage.setItem("mind.project", value);
                 }}
               >
-                {!selected && <option value="">Selecione um projeto</option>}
-                {options.map(({ member: m, title }) => (
-                  <option key={m.physicalProjectKey} value={m.physicalProjectKey}>
-                    {title} · {m.environmentLabel ?? "Local"} · {m.workspaceRoot}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <SelectTrigger aria-label={gt`Active project`}>
+                  <SelectValue placeholder={gt`Select a project`}>
+                    {selected && (
+                      <span dir="auto">
+                        {selected.title} · {selected.member.environmentLabel ?? gt`Local`}
+                      </span>
+                    )}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup>
+                  {options.map(({ member, title }) => (
+                    <SelectItem key={member.physicalProjectKey} value={member.physicalProjectKey}>
+                      <span className="min-w-0">
+                        <span className="block truncate" dir="auto">
+                          {title} · {member.environmentLabel ?? gt`Local`}
+                        </span>
+                        <span
+                          className="block truncate font-mono text-xs text-muted-foreground"
+                          dir="ltr"
+                        >
+                          {member.workspaceRoot}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
           </div>
           {selected ? (
             <Checkout
@@ -100,9 +152,13 @@ function MemoryPage() {
               title={selected.title}
             />
           ) : (
-            <div className="mind-card">
-              <h2>Escolha um projeto</h2>
-              <p>Adicione uma pasta de projeto no menu lateral para iniciar o diagnóstico local.</p>
+            <div className="min-w-0 rounded-2xl border border-border bg-card/35 p-4">
+              <h2>
+                <T>Choose a project</T>
+              </h2>
+              <p>
+                <T>Add a project folder from the sidebar to start a local diagnosis.</T>
+              </p>
             </div>
           )}
         </div>
@@ -126,11 +182,21 @@ function FolderLevel({
   const [expanded, toggle] = useState<readonly string[]>([]);
   if (query.error)
     return (
+      <div className="space-y-2">
+        <p>
+          <T>Folder unavailable.</T>
+        </p>
+        <Button size="xs" variant="outline" onClick={query.refresh}>
+          <T>Try again</T>
+        </Button>
+      </div>
+    );
+  if (!query.data)
+    return (
       <p>
-        Pasta indisponível. <button onClick={query.refresh}>Tentar novamente</button>
+        <T>Loading…</T>
       </p>
     );
-  if (!query.data) return <p>Carregando…</p>;
   return (
     <ul>
       {query.data.folders.map((folder) => {
@@ -149,11 +215,13 @@ function FolderLevel({
             >
               <ChevronRightIcon className={open ? "rotate-90" : ""} />
               <FolderIcon />
-              {folder.name}
+              <span className="min-w-0 truncate" dir="ltr">
+                {folder.name}
+              </span>
               {folder.repository && (
-                <span>
+                <span className="ms-auto flex shrink-0 items-center gap-0.5 text-2xs text-muted-foreground">
                   <GitBranchIcon />
-                  Git
+                  <T>Git</T>
                 </span>
               )}
             </button>
@@ -163,12 +231,16 @@ function FolderLevel({
       })}
       {!query.data.folders.length && (
         <li>
-          <p>Sem subpastas visíveis</p>
+          <p>
+            <T>No visible subfolders</T>
+          </p>
         </li>
       )}
       {query.data.truncated && (
         <li>
-          <p>Mostrando as primeiras 150 pastas.</p>
+          <p>
+            <T>Showing the first 150 folders.</T>
+          </p>
         </li>
       )}
     </ul>
@@ -176,6 +248,8 @@ function FolderLevel({
 }
 
 function Checkout({ member, title }: { member: SidebarProjectGroupMember; title: string }) {
+  const gt = useGT();
+  const resolve = useMessages();
   const sessionKey = "mind.analyst." + member.physicalProjectKey;
   const [conversation, setConversation] = useState(
     () => sessionStorage.getItem(sessionKey) ?? localStorage.getItem(sessionKey),
@@ -196,25 +270,40 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
   const [treeVersion, refreshTree] = useState(0);
   const environmentId = member.environmentId;
   const access = useFilesystemReadAccess(environmentId);
-  const canEdit = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const canWrite = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canReadThreads = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canRead = access.canReadFiles && canReadThreads;
+  const canEditSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const canWriteMemory = useAtomValue(
+    filesystemEnvironment.mindWrite.permissionAtom(environmentId),
+  );
+  const canStartAnalyst = useAtomValue(
+    threadEnvironment.startAnalyst.permissionAtom(environmentId),
+  );
+  const editable = canRead && canEditSettings && canWriteFiles && canWriteMemory;
   const query = useEnvironmentQuery(
-    access.canReadFiles
+    canRead
       ? filesystemEnvironment.mindRead({ environmentId, input: { projectId: member.id } })
       : null,
   );
   const write = useAtomCommand(filesystemEnvironment.mindWrite, { reportFailure: false });
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const data = query.data;
-  const stale = data && data.profile.fingerprint !== data.fingerprint;
-  const active = data?.profile.enabled && !stale;
+  const staleLegacy =
+    data && data.learning === undefined && data.profile.fingerprint !== data.fingerprint;
+  const active = data?.profile.enabled && !staleLegacy;
+  const writable = editable && !query.isPending && !query.error;
   const analystBusy =
     opening ||
     busy ||
+    !canRead ||
+    query.isPending ||
+    !!query.error ||
+    !canStartAnalyst ||
     !data ||
     !!data.suggestion ||
-    !access.canReadFiles ||
     !!(
       showChat &&
       shell.latestRun &&
@@ -223,7 +312,7 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
   const diagnoseInChat = async (flowOnly = false) => {
     if (analystBusy) return;
     const prompt = [
-      "Mind Brain — diagnóstico do projeto atual, somente leitura.",
+      mindDiagnosisPrefix + ", somente leitura.",
       flowOnly
         ? "Foco solicitado: Fluxograma"
         : "Analise a arquitetura, os padrões de interface, regras de negócio, segurança, documentação, reaproveitamento e testes.",
@@ -262,7 +351,7 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
           input: {
             projectId: member.id,
             threadId: newThreadId(),
-            commandId: CommandId.make(crypto.randomUUID()),
+            commandId: CommandId.make(randomUUID()),
             title: "Mind Brain · " + title,
             modelSelection: model,
             creationSource: "web",
@@ -273,9 +362,7 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
           },
         });
         if (result._tag === "Failure") {
-          setStatus(
-            "Não foi possível iniciar o analista. Confira a conexão e o modelo configurado.",
-          );
+          setStatus(gt`The analyst could not start. Check the connection and the project model.`);
           return;
         }
         const id = result.value.threadId;
@@ -285,19 +372,19 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
 
         setStatus("");
       } catch {
-        setStatus("Não foi possível iniciar o chat. Confira a conexão.");
+        setStatus(gt`The chat could not start. Check your connection.`);
       } finally {
         begin(false);
       }
       return;
     }
-    setStatus("Escolha um modelo disponível nas configurações do projeto.");
+    setStatus(gt`Choose an available model in project settings.`);
   };
   const handled = useRef("");
   const completed =
     showChat && shell.latestRun?.status === "completed" ? shell.latestRun.runId : null;
-  useEffect(() => {
-    if (!completed || !ref || !data || !canEdit || !canWrite || busy) return;
+  const captureDiagnosis = useEffectEvent(() => {
+    if (!completed || !ref || !data || !writable || inFlight.current) return;
     const key = sessionKey + ".captured";
     if (handled.current === completed || sessionStorage.getItem(key) === completed) return;
     handled.current = completed;
@@ -305,6 +392,7 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
       sessionStorage.setItem(key, completed);
       return;
     }
+    inFlight.current = true;
     void write({
       environmentId,
       input: {
@@ -313,68 +401,61 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
         change: { type: "capture", threadId: ref.threadId, runId: completed },
       },
     }).then((result) => {
+      inFlight.current = false;
       if (result._tag === "Failure") {
         sessionStorage.removeItem(key);
-        setStatus(
-          "O resumo ainda não foi recuperado. Atualize o diagnóstico para tentar novamente.",
-        );
+        setStatus(gt`The diagnosis could not be retrieved. Refresh memory to try again.`);
         return;
       }
       sessionStorage.setItem(key, completed);
       if (result.value.suggestion) {
-        setStatus("Ficha preenchida pelo analista. Confira as referências antes de aprovar.");
+        setStatus(gt`Review the analyst diagnosis and its references before approving.`);
         query.refresh();
       }
     });
-  }, [
-    completed,
-    ref,
-    data,
-    canEdit,
-    canWrite,
-    busy,
-    sessionKey,
-    environmentId,
-    member.id,
-    query,
-    write,
-  ]);
-  const save = async (change: MindWrite["change"]) => {
-    if (!data || busy || !canEdit || !canWrite) return;
+  });
+  const revision = data?.revision;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- captures a completed analyst run into project memory
+  useEffect(() => {
+    if (completed && revision && writable && !busy) captureDiagnosis();
+  }, [completed, revision, writable, busy]);
+  const save: SaveMind = async (change) => {
+    if (!data || inFlight.current || !writable) return false;
+    inFlight.current = true;
     setBusy(true);
-    setStatus("Salvando…");
-    try {
-      const result = await write({
-        environmentId,
-        input: { projectId: member.id, revision: data.revision, change },
-      });
-      if (result._tag === "Failure") {
-        setStatus(
-          "Não foi possível salvar. Revise se há credenciais ou se a ficha mudou. Atualize o diagnóstico.",
-        );
-        return;
-      }
-      setStatus(
-        change.type === "forget"
-          ? "Ficha privada removida."
-          : change.type === "practice"
-            ? "Biblioteca da Mind atualizada."
-            : "Ficha salva. A mudança vale para os próximos pedidos.",
-      );
+    setStatus(gt`Saving memory…`);
+    const result = await write({
+      environmentId,
+      input: { projectId: member.id, revision: data.revision, change },
+    });
+    inFlight.current = false;
+    if (result._tag === "Failure") {
+      setStatus(formatEnvironmentQueryError(result.cause, resolve));
       query.refresh();
-    } finally {
       setBusy(false);
+      return false;
     }
+    setStatus(gt`Memory updated.`);
+    query.refresh();
+    setBusy(false);
+    return true;
   };
   return (
-    <div className="mind-layout">
-      <section className="mind-chat mind-card">
-        {showChat && ref ? (
+    <div className="grid items-start gap-3.5 @min-[665px]:grid-cols-[minmax(295px,0.95fr)_minmax(330px,1.2fr)] @min-[925px]:grid-cols-[minmax(295px,1fr)_minmax(390px,1.3fr)_minmax(190px,0.6fr)]">
+      <section
+        className={cn(
+          "min-w-0 rounded-2xl border border-border bg-card/35 p-4 flex flex-col overflow-hidden @min-[665px]:sticky @min-[665px]:top-3 @min-[665px]:row-span-2 @min-[925px]:row-span-1",
+          showChat
+            ? "h-[32rem] @min-[665px]:h-[calc(100dvh-12rem)] [&_[data-side-chat-pane]]:mt-2 [&_[data-side-chat-pane]]:overflow-hidden"
+            : "min-h-28 @min-[665px]:min-h-36",
+        )}
+      >
+        {showChat && ref && canReadThreads ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2>
                 <MessagesSquareIcon />
-                Chat do analista
+                <T>Analyst chat</T>
               </h2>
               <Button
                 variant="outline"
@@ -382,71 +463,78 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
                 disabled={analystBusy}
                 onClick={() => void diagnoseInChat()}
               >
-                Novo diagnóstico completo
+                <T>New full diagnosis</T>
               </Button>
             </div>
             <WorkflowThreadPane viaEnvironmentId={environmentId} threadRef={ref} />
           </>
         ) : (
-          <div className="grid flex-1 place-items-center">
-            <Button
-              disabled={opening || !data || busy || !access.canReadFiles || !!data.suggestion}
-              title="Inicia a análise no modelo configurado e pode consumir sua cota"
-              onClick={() => void diagnoseInChat()}
-            >
+          <div className="grid flex-1 place-items-center gap-2 text-center">
+            <Button disabled={analystBusy} onClick={() => void diagnoseInChat()}>
               <ScanSearchIcon />
               {opening
-                ? "Iniciando…"
+                ? gt`Starting…`
                 : data?.suggestion
-                  ? "Revise a ficha ao lado"
+                  ? gt`Review pending diagnosis`
                   : data?.profile.entries?.length
-                    ? "Executar novo diagnóstico"
-                    : "Executar primeiro diagnóstico"}
+                    ? gt`Run a new diagnosis`
+                    : gt`Run the first diagnosis`}
             </Button>
+            <p>
+              <T>Uses the project model and may count toward your quota.</T>
+            </p>
           </div>
         )}
       </section>
-      <div className="mind-middle">
-        <div className="mind-flow">
-          <div className="mind-side">
-            <div className="mind-chip">
+      <div className="@container min-w-0">
+        <div data-mind-flow>
+          <div data-mind-side>
+            <div data-mind-chip>
               <DatabaseIcon />
               <div>
-                <b>Práticas da Mind</b>
+                <b>
+                  <T>Mind practices</T>
+                </b>
                 <small>
-                  {baseline.length} padrões · {data?.library.length ?? 0} adicionais
+                  <T>For this environment</T>
                 </small>
               </div>
             </div>
-            <div className="mind-chip">
+            <div data-mind-chip>
               <LockKeyholeIcon />
               <div>
                 <b>{title}</b>
-                <small>Memória privada</small>
+                <small>
+                  <T>Private project memory</T>
+                </small>
               </div>
             </div>
           </div>
-          <div className="mind-nucleus">
+          <div data-mind-nucleus>
             <BrainCircuitIcon />
           </div>
-          <div className="mind-side">
-            <div className="mind-chip">
+          <div data-mind-side>
+            <div data-mind-chip>
               <ScanSearchIcon />
               <div>
-                <b>Agente de código</b>
+                <b>
+                  <T>Coding agent</T>
+                </b>
                 <small>
                   {active
-                    ? "Contexto habilitado"
+                    ? gt`Context enabled`
                     : data?.profile.enabled
-                      ? "Revisão necessária"
-                      : "Memória desativada"}
+                      ? gt`Review required`
+                      : gt`Memory disabled`}
                 </small>
               </div>
             </div>
           </div>
         </div>
         <div className="my-4 flex flex-wrap items-center justify-between gap-2">
-          <p className="min-w-0 flex-1 break-all">{member.workspaceRoot}</p>
+          <p className="min-w-0 flex-1 font-mono break-all" dir="ltr">
+            {member.workspaceRoot}
+          </p>
 
           <Button
             variant="outline"
@@ -457,43 +545,65 @@ function Checkout({ member, title }: { member: SidebarProjectGroupMember; title:
               refreshTree((v) => v + 1);
               query.refresh();
             }}
-            disabled={busy || !access.canReadFiles}
+            disabled={busy || query.isPending || !canRead}
           >
-            <RefreshCwIcon /> Atualizar diagnóstico
+            <RefreshCwIcon />
+            {query.isPending ? <T>Refreshing memory…</T> : <T>Refresh memory</T>}
           </Button>
         </div>
         <div role="status" className="mb-3 text-sm">
           {status}
         </div>
-        {!access.canReadFiles ? (
-          <p>É necessário acesso de leitura à pasta do projeto.</p>
-        ) : query.error ? (
-          <div role="alert" className="mind-card">
-            Diagnóstico indisponível. Confira a conexão e a versão do servidor. <p>{query.error}</p>
-          </div>
-        ) : data ? (
-          <Editor
-            key={data.revision}
-            data={data}
-            generateFlow={analystBusy || stale ? undefined : () => void diagnoseInChat(true)}
-            disabled={!canEdit || !canWrite || busy}
-            save={save}
-          />
+        {!canRead ? (
+          <p>
+            <T>Project memory requires permission to read project files and conversations.</T>
+          </p>
         ) : (
-          <p>Verificando as fontes locais…</p>
+          <>
+            {query.error && (
+              <div
+                role="alert"
+                className="min-w-0 rounded-2xl border border-border bg-card/35 p-4 mb-3"
+              >
+                <T>Memory could not be refreshed.</T>
+                <p>{query.error}</p>
+              </div>
+            )}
+            {data ? (
+              <>
+                {!editable && (
+                  <p className="mb-3">
+                    <T>You have read-only access to project memory.</T>
+                  </p>
+                )}
+                <Editor
+                  data={data}
+                  environmentId={environmentId}
+                  generateFlow={
+                    analystBusy || staleLegacy ? undefined : () => void diagnoseInChat(true)
+                  }
+                  disabled={!writable || busy}
+                  save={save}
+                />
+              </>
+            ) : !query.error ? (
+              <p>
+                <T>Checking local sources…</T>
+              </p>
+            ) : null}
+          </>
         )}
       </div>
       {access.canReadFiles && (
-        <div className="mind-card mind-folders">
+        <div className="min-w-0 rounded-2xl border border-border bg-card/35 p-4 flex h-80 flex-col overflow-hidden @min-[665px]:col-start-2 @min-[925px]:sticky @min-[925px]:top-3 @min-[925px]:col-start-auto @min-[925px]:h-[calc(100dvh-12rem)]">
           <h2>
             <FolderIcon />
-            Árvore de pastas
+            <T>Folder tree</T>
           </h2>
           <p>
-            Abra uma pasta para ver suas subpastas. O selo Git identifica repositórios.
-            Dependências, arquivos ocultos e pastas de dados são omitidos.
+            <T>Open a folder to view its subfolders. The Git badge identifies repositories.</T>
           </p>
-          <div className="mind-tree">
+          <div className="mt-2 min-h-0 flex-1 overflow-auto [&_button]:flex [&_button]:w-full [&_button]:cursor-pointer [&_button]:items-center [&_button]:gap-1.5 [&_button]:rounded-md [&_button]:px-1.5 [&_button]:py-1 [&_button:hover]:bg-muted [&_li>ul]:ms-3 [&_li>ul]:border-s [&_li>ul]:border-border [&_li>ul]:ps-1 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted-foreground">
             <FolderLevel key={treeVersion} member={member} segments={[]} />
           </div>
         </div>
@@ -510,40 +620,56 @@ function orderedSections(entries: readonly MindEntry[]) {
 }
 function Editor({
   data,
+  environmentId,
   generateFlow,
   disabled,
   save,
 }: {
   data: MindSnapshot;
+  environmentId: EnvironmentId;
   generateFlow: (() => void) | undefined;
   disabled: boolean;
-  save: (change: MindWrite["change"]) => Promise<void>;
+  save: SaveMind;
 }) {
-  const [note, edit] = useState(data.profile.note);
-  const [task, setTask] = useState("");
+  const gt = useGT();
+  const [noteDraft, edit] = useState<string | null>(null);
+  const note = noteDraft ?? data.profile.note;
   const [pending, setPending] = useState<Practice | null>(null);
   const [forget, setForget] = useState(false);
-  const stale = !!data.profile.fingerprint && data.profile.fingerprint !== data.fingerprint;
+  const newMemory = data.learning !== undefined;
+  const staleLegacy =
+    !newMemory && !!data.profile.fingerprint && data.profile.fingerprint !== data.fingerprint;
+  const noteStale = data.noteStale ?? staleLegacy;
   const dirty = note !== data.profile.note;
-  const facts = selectFacts(data.facts, task);
-  const publish = (enabled: boolean) =>
-    save({
-      type: "profile",
-      profile: { enabled, note: note.trim(), fingerprint: data.fingerprint },
-    });
+  const publish = async (enabled: boolean) => {
+    const saveNote = enabled && (data.profile.enabled || dirty);
+    if (await save(mindProfileChange(data, enabled, saveNote ? note.trim() : undefined)))
+      edit(null);
+  };
   return (
-    <div className="mind-grid">
-      <section className="mind-card">
+    <div className="grid items-start gap-4">
+      {newMemory && (
+        <MindReview data={data} environmentId={environmentId} disabled={disabled} save={save} />
+      )}
+      <section className="min-w-0 rounded-2xl border border-border bg-card/35 p-4">
         <h2>
           <ScanSearchIcon />
-          Diagnóstico local
+          <T>Local diagnosis</T>
         </h2>
         <p>
-          Leitura de manifestos e verificação de referências conhecidas. Confira as fontes antes de
-          ativar.
+          <T>Review project manifests and source references before activating memory.</T>
         </p>
-        <details className="mind-sources" open={!data.suggestion}>
-          <summary>{data.facts.length} fontes encontradas</summary>
+        <details
+          className="my-4 [&_summary]:cursor-pointer [&_summary]:font-medium [&_code]:my-1 [&_code]:block [&_code]:text-xs [&_code]:wrap-anywhere"
+          open={!data.suggestion}
+        >
+          <summary>
+            <T>
+              <Plural n={data.facts.length} one="One source found">
+                <Var>{data.facts.length}</Var> sources found
+              </Plural>
+            </T>
+          </summary>
           <div>
             {data.facts.map((f) => (
               <div key={f.source}>
@@ -552,20 +678,26 @@ function Editor({
               </div>
             ))}
             {!data.facts.length && (
-              <p>Nenhuma fonte reconhecida. Adicione uma orientação manual para este projeto.</p>
+              <p>
+                <T>No known sources were found. You can add a private note below.</T>
+              </p>
             )}
           </div>
         </details>
-        {stale && (
+        {staleLegacy && (
           <p role="alert">
-            Fontes alteradas. O envio de contexto está suspenso até nova aprovação.
+            <T>Sources changed. Approve an updated diagnosis to resume sending project memory.</T>
           </p>
         )}
         {data.suggestion && (
-          <div className="mind-confirm" style={{ display: "block" }}>
-            <b>Sugestão do agente · aguardando revisão</b>
+          <div className="my-3 rounded-lg bg-muted/60 p-3 text-sm wrap-anywhere">
+            <b>
+              <T>Analyst diagnosis awaiting review</T>
+            </b>
             {data.suggestion.fingerprint !== data.fingerprint && (
-              <p>As fontes mudaram desde a análise. Verifique as referências novamente.</p>
+              <p>
+                <T>The sources changed after this diagnosis. Verify the references again.</T>
+              </p>
             )}
             {data.suggestion.entries?.length ? (
               orderedSections(data.suggestion.entries).map((entry) => (
@@ -575,13 +707,17 @@ function Editor({
                   <p className="whitespace-pre-wrap">{entry.text}</p>
                   {entry.sources.length > 0 ? (
                     <>
-                      <span className="mind-label">Arquivos localizados</span>
+                      <span className="block text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+                        <T>Confirmed files</T>
+                      </span>
                       {entry.sources.map((file) => (
                         <code key={file}>{file}</code>
                       ))}
                     </>
                   ) : (
-                    <p>Sem caminho local confirmado.</p>
+                    <p>
+                      <T>No local path was confirmed.</T>
+                    </p>
                   )}
                 </div>
               ))
@@ -589,57 +725,63 @@ function Editor({
               <p>{data.suggestion.note}</p>
             )}
             <p>
-              A aprovação ativa a ficha e envia as seções aprovadas ao provedor nos próximos pedidos
-              deste projeto.
+              <T>Approval activates memory for future requests in this project.</T>
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 size="xs"
                 disabled={
                   disabled ||
-                  dirty ||
                   data.suggestion.fingerprint !== data.fingerprint ||
                   !data.suggestion.entries?.length
                 }
                 onClick={() => void save({ type: "approve" })}
               >
-                Aprovar ficha e ativar
+                <T>Approve diagnosis and activate</T>
               </Button>
               <Button
                 variant="outline"
                 size="xs"
-                disabled={disabled || dirty}
+                disabled={disabled}
                 onClick={() => void save({ type: "discard" })}
               >
-                Descartar
+                <T>Discard</T>
               </Button>
             </div>
           </div>
         )}
-        {orderedSections(data.profile.entries ?? []).map((entry) => (
-          <details key={entry.topic} className="mind-sources">
-            <summary>{entry.topic} · aprovado</summary>
-            {entry.diagrams && <MindFlowcharts diagrams={entry.diagrams} />}
-            <p className="whitespace-pre-wrap">{entry.text}</p>
-            {entry.sources.map((file) => (
-              <code key={file}>{file}</code>
-            ))}
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={disabled || dirty}
-              onClick={() => void save({ type: "remove", topic: entry.topic })}
+        {!newMemory &&
+          orderedSections(data.profile.entries ?? []).map((entry) => (
+            <details
+              key={entry.topic}
+              className="my-4 [&_summary]:cursor-pointer [&_summary]:font-medium [&_code]:my-1 [&_code]:block [&_code]:text-xs [&_code]:wrap-anywhere"
             >
-              Remover da memória
-            </Button>
-          </details>
-        ))}
+              <summary>
+                <T>
+                  <Var>{entry.topic}</Var> · Approved
+                </T>
+              </summary>
+              {entry.diagrams && <MindFlowcharts diagrams={entry.diagrams} />}
+              <p className="whitespace-pre-wrap">{entry.text}</p>
+              {entry.sources.map((file) => (
+                <code key={file}>{file}</code>
+              ))}
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={disabled}
+                onClick={() => void save({ type: "remove", topic: entry.topic })}
+              >
+                <T>Remove from memory</T>
+              </Button>
+            </details>
+          ))}
         {!!data.profile.entries?.length && !data.suggestion && (
           <div className="my-4 flex flex-wrap items-center gap-3">
             <Button
               size="xs"
               variant="outline"
-              disabled={disabled || dirty || !generateFlow}
+              disabled={disabled || !generateFlow}
               onClick={generateFlow}
             >
               <GitBranchIcon />
@@ -657,32 +799,44 @@ function Editor({
             </p>
           </div>
         )}
-        <label>
-          <b>Anotação privada opcional</b>
-          <textarea
-            className="mind-field"
+        <label className="block space-y-1">
+          <b>
+            <T>Private note (optional)</T>
+          </b>
+          <Textarea
             maxLength={1200}
+            rows={3}
             value={note}
-            disabled={disabled}
+            disabled={disabled && noteDraft === null}
             onChange={(e) => edit(e.target.value)}
-            placeholder="Registre aqui as convenções específicas deste projeto."
+            placeholder={gt`Add conventions for this project`}
           />
         </label>
+        {newMemory && noteStale && (
+          <p className="my-2">
+            <T>
+              Review the private note and its references, then save it to include it in context
+              again.
+            </T>
+          </p>
+        )}
         <p>
-          Não inclua dados pessoais ou credenciais. Ao ativar, o resumo e esta anotação acompanham
-          as próximas tarefas normais na pasta principal até o provedor escolhido.
+          <T>
+            Use this note for project conventions. The agent can see it when project memory is
+            enabled and its references are current.
+          </T>
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button
             size="sm"
-            disabled={disabled || (!data.facts.length && !note.trim())}
+            disabled={disabled || (!newMemory && !data.facts.length && !note.trim())}
             onClick={() => void publish(true)}
           >
             {!data.profile.enabled
-              ? "Aprovar e ativar"
-              : stale
-                ? "Aprovar nova versão"
-                : "Salvar revisão"}
+              ? gt`Approve and activate`
+              : noteStale
+                ? gt`Save and revalidate note`
+                : gt`Save note`}
           </Button>
           {data.profile.enabled && (
             <Button
@@ -691,115 +845,186 @@ function Editor({
               disabled={disabled || dirty}
               onClick={() => void publish(false)}
             >
-              Desativar
+              <T>Disable memory</T>
             </Button>
           )}
-          {data.profile.fingerprint && (
+          {(data.profile.fingerprint || data.profile.enabled || newMemory) && (
             <Button
               size="sm"
               variant="ghost"
               disabled={disabled}
               onClick={() => setForget(!forget)}
             >
-              Esquecer
+              <T>Forget project memory</T>
             </Button>
           )}
         </div>
         {forget && (
-          <div className="mind-confirm">
-            Apagar a ficha privada salva? As conversas anteriores não serão alteradas.
+          <div className="my-3 rounded-lg bg-muted/60 p-3 text-sm wrap-anywhere">
+            <T>Forget all saved project memory?</T>
             <Button
               size="sm"
               variant="outline"
-              onClick={() => void save({ type: "forget" })}
+              onClick={async () => {
+                if (await save({ type: "forget" })) {
+                  edit(null);
+                  setForget(false);
+                }
+              }}
               disabled={disabled}
             >
-              Confirmar exclusão
+              <T>Confirm deletion</T>
             </Button>
           </div>
         )}
       </section>
-      <div className="flex min-w-0 flex-col gap-4">
-        <section className="mind-card">
-          <h2>
-            <FileCode2Icon />
-            Prévia do contexto
-          </h2>
-          <p>
-            Digite uma tarefa para ver as referências selecionadas localmente, sem chamar o modelo.
-          </p>
-          <input
-            className="mind-field"
-            value={task}
-            maxLength={500}
-            onChange={(e) => setTask(e.target.value)}
-            aria-label="Tarefa de exemplo"
-            placeholder="Ex. Criar um modal no painel administrativo"
-          />
-          <div className="mind-preview">
-            <span className="mind-label">Mind · práticas comuns</span>
-            {[...baseline, ...data.library.map((k) => practices[k])].map((o) => (
-              <p key={o}>{o}</p>
-            ))}
-            <span className="mind-label mt-3">Projeto · dados privados</span>
-            {note && <p>{note}</p>}
-            {data.profile.entries?.map((e) => (
-              <p key={e.topic}>
-                <b>{e.topic}</b> · {e.text}
-              </p>
-            ))}
-            {facts.map((f) => (
-              <code key={f}>{f}</code>
-            ))}
-            {!facts.length && !note && !data.profile.entries?.length && (
-              <p>Sem referências para este pedido.</p>
-            )}
-          </div>
-          <p>
-            <ShieldCheckIcon className="mr-1 inline size-4" />O filtro se aplica à memória. As
-            permissões do terminal e das demais ferramentas continuam independentes.
-          </p>
-        </section>
-        <section className="mind-card">
-          <h2>
-            <BookOpenIcon />
-            Biblioteca da Mind
-          </h2>
-          <p>
-            Somente estas práticas genéricas podem ser aprovadas para todos os projetos ativos deste
-            servidor. A anotação privada permanece separada.
-          </p>
-          {(Object.keys(practices) as Practice[]).map((k) => {
-            const active = data.library.includes(k);
-            return (
-              <div className="mind-practice" key={k}>
-                <span>{practices[k]}</span>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={disabled || dirty}
-                  onClick={() => setPending(pending === k ? null : k)}
-                >
-                  {pending === k ? "Cancelar" : active ? "Revogar" : "Revisar"}
-                </Button>
-                {pending === k && (
-                  <div className="mind-confirm col-span-2">
-                    {active ? "Remover dos projetos ativos?" : "Compartilhar apenas o texto acima?"}
-                    <Button
-                      size="xs"
-                      disabled={disabled || dirty}
-                      onClick={() => void save({ type: "practice", key: k, approved: !active })}
-                    >
-                      {active ? "Confirmar remoção" : "Aprovar para a Mind"}
-                    </Button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-          {dirty && <p>Salve a ficha antes de alterar a biblioteca.</p>}
-        </section>
-      </div>
+      {newMemory && (
+        <MindApprovedKnowledge
+          data={data}
+          environmentId={environmentId}
+          disabled={disabled}
+          save={save}
+        />
+      )}
+      <ContextPreview
+        data={data}
+        active={data.profile.enabled && !staleLegacy}
+        noteStale={noteStale}
+      />
+      {newMemory && <MindEnvironmentPreferences data={data} disabled={disabled} save={save} />}
+      <section className="min-w-0 rounded-2xl border border-border bg-card/35 p-4">
+        <h2>
+          <BookOpenIcon />
+          <T>Mind practice library</T>
+        </h2>
+        <p>
+          <T>Approve general practices for projects with memory enabled in this environment.</T>
+        </p>
+        {(Object.keys(practices) as Practice[]).map((k) => {
+          const active = data.library.includes(k);
+          return (
+            <div
+              className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 border-t border-border pt-3 text-sm"
+              key={k}
+            >
+              <span>{practices[k]}</span>
+              <Button
+                size="xs"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => setPending(pending === k ? null : k)}
+              >
+                {pending === k ? gt`Cancel` : active ? gt`Revoke` : gt`Review`}
+              </Button>
+              {pending === k && (
+                <div className="my-3 rounded-lg bg-muted/60 p-3 text-sm wrap-anywhere col-span-2">
+                  {active
+                    ? gt`Remove this practice from projects using memory?`
+                    : gt`Approve this practice for the environment?`}
+                  <Button
+                    size="xs"
+                    disabled={disabled}
+                    onClick={async () => {
+                      if (await save({ type: "practice", key: k, approved: !active })) {
+                        setPending(null);
+                      }
+                    }}
+                  >
+                    {active ? gt`Confirm removal` : gt`Approve practice`}
+                  </Button>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </section>
     </div>
+  );
+}
+
+function ContextPreview({
+  data,
+  active,
+  noteStale,
+}: {
+  readonly data: MindSnapshot;
+  readonly active: boolean;
+  readonly noteStale: boolean;
+}) {
+  const gt = useGT();
+  const [task, setTask] = useState("");
+  const facts = selectFacts(data.facts, task);
+  const knowledge =
+    data.learning === undefined ? (data.profile.entries ?? []) : selectKnowledge(data, task);
+  const note = noteStale ? "" : data.profile.note;
+  return (
+    <section className="min-w-0 rounded-2xl border border-border bg-card/35 p-4">
+      <h2>
+        <FileCode2Icon />
+        <T>Knowledge preview</T>
+      </h2>
+      <p>
+        <T>Enter an example task to see which approved references match in the main checkout.</T>
+      </p>
+      <label className="my-3 block space-y-1">
+        <span className="block text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+          <T>Example task</T>
+        </span>
+        <Input value={task} maxLength={6000} onChange={(e) => setTask(e.target.value)} />
+      </label>
+      {!active ? (
+        <p>
+          <T>Project memory is currently out of context.</T>
+        </p>
+      ) : (
+        <div className="my-3 rounded-lg bg-muted/60 p-3 text-sm wrap-anywhere [&_p]:my-1 [&_p]:whitespace-pre-wrap [&_p]:text-foreground [&_code]:block [&_code]:text-xs">
+          <span className="block text-2xs font-semibold tracking-wide text-muted-foreground uppercase">
+            <T>Common practices</T>
+          </span>
+          {[...baseline, ...data.library.map((k) => practices[k])].map((practice) => (
+            <p key={practice}>{practice}</p>
+          ))}
+          {!!data.preferences?.length && (
+            <>
+              <span className="block text-2xs font-semibold tracking-wide text-muted-foreground uppercase mt-3">
+                <T>Environment preferences</T>
+              </span>
+              {data.preferences.map((preference) => (
+                <p dir={textDirection(preference)} key={preference}>
+                  {preference}
+                </p>
+              ))}
+            </>
+          )}
+          <span className="block text-2xs font-semibold tracking-wide text-muted-foreground uppercase mt-3">
+            <T>Project references</T>
+          </span>
+          {note && <p dir={textDirection(note)}>{note}</p>}
+          {knowledge.map((entry) => (
+            <div className="my-1.5" key={JSON.stringify(entry)}>
+              <b>
+                <MindTopic topic={entry.topic} />
+              </b>
+              <p dir={textDirection(entry.text)}>{entry.text}</p>
+              {entry.sources.map((source) => (
+                <code key={source}>{source}</code>
+              ))}
+            </div>
+          ))}
+          {facts.map((fact) => (
+            <code key={fact}>{fact}</code>
+          ))}
+          {!facts.length && !note && !knowledge.length && (
+            <p>
+              <T>No project references match this task.</T>
+            </p>
+          )}
+        </div>
+      )}
+      <p>
+        <ShieldCheckIcon className="mr-1 inline size-4" />
+        {gt`Terminal and tool permissions still apply.`}
+      </p>
+    </section>
   );
 }

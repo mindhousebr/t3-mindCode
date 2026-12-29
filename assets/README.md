@@ -1,5 +1,16 @@
 # Brand icons
 
+## Mind Code artwork
+
+`mind/mind-code.png` (symbol and "CODE") and `mind/mind-symbol.png` (symbol only) are the source of these files, padded to a square with the plate's black:
+
+- Production desktop icons (`prod/black-universal-1024.png`, `prod/black-macos-1024.png`, `prod/t3-black-windows.ico`): `mind-code.png`. The Windows icon switches to `mind-symbol.png` at 32px and below, where "CODE" is unreadable.
+- Production and development web icons, and their copies in `apps/web/public`: `mind-symbol.png`.
+
+The Icon Composer projects below still hold the T3 mark, and the mobile apps still use it. Do not run `icons:export` until they are redrawn: it would put the T3 mark back in the files above.
+
+## Icon Composer exports
+
 The three Icon Composer projects are the source of truth for full application icons:
 
 - `dev/app-icon.icon`

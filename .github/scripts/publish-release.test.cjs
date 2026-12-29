@@ -4,6 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { publishRelease } = require("./publish-release.cjs");
+const { updateFiles, verifyUpdate, publishUpdate } = require("./mind-code-release.cjs");
 
 const FILES = ["app.dmg", "nightly.yml", "SHA256SUMS"];
 const tag = "v1.0.1-nightly.20260905.123";
@@ -254,4 +255,46 @@ test("a listed file that was not built stops the release before it is created", 
   const { error, releases } = await publish(t, { patterns: [...FILES, "*.exe"] });
   assert.match(error.message, /\*\.exe' does not match any files/);
   assert.deepEqual(releases, []);
+});
+
+test("Mind Code refuses downgrades, prereleases and existing tags before writing a release", async () => {
+  const rest = {
+    repos: { getLatestRelease: async () => ({ data: { tag_name: "v0.1.10" } }) },
+    git: { getRef: async () => ({ data: { ref: "refs/tags/v0.1.11" } }) },
+  };
+  const attempt = (version) => publishUpdate({ github: { rest }, context: { repo: {} }, version });
+  assert.throws(() => updateFiles("0.1.11-beta"));
+  await assert.rejects(attempt("0.1.9"), /higher than/);
+  await assert.rejects(attempt("0.1.10"), /higher than/);
+  await assert.rejects(attempt("0.1.11"), /already exists/);
+});
+
+test("Mind Code verifies both manifest hashes and the differential map against the installer", async (t) => {
+  const { createHash } = require("node:crypto");
+  const { gzipSync } = require("node:zlib");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mind-update-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const version = "0.1.20";
+  const [url, map, manifest] = updateFiles(version);
+  const sha512 = createHash("sha512").update("demo").digest("base64");
+  const entry = { url, size: 4, sha512 };
+  const metadata = { version, path: url, sha512, files: [entry] };
+  const writeMap = (size) =>
+    fs.writeFileSync(
+      path.join(dir, map),
+      gzipSync(JSON.stringify({ files: [{ checksums: ["test"], sizes: [size] }] })),
+    );
+  fs.writeFileSync(path.join(dir, url), "demo");
+  fs.writeFileSync(path.join(dir, manifest), JSON.stringify(metadata));
+  writeMap(4);
+  await verifyUpdate(dir, version);
+  writeMap(3);
+  await assert.rejects(verifyUpdate(dir, version), assert.AssertionError);
+  writeMap(4);
+  fs.writeFileSync(path.join(dir, url), "edit");
+  await assert.rejects(verifyUpdate(dir, version), assert.AssertionError);
+  fs.writeFileSync(path.join(dir, url), "demo");
+  entry.sha512 = "incorrect";
+  fs.writeFileSync(path.join(dir, manifest), JSON.stringify(metadata));
+  await assert.rejects(verifyUpdate(dir, version), assert.AssertionError);
 });

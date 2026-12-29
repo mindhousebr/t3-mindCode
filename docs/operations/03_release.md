@@ -1,8 +1,32 @@
 # Release Runbook
 
-Unified release workflow: `.github/workflows/release.yml`. Beta is a product label, not a release channel—channels remain `stable` and `nightly` (plus `preview` for maintainer test builds). Changing the label strands macOS installs older than `keepMacAppName` in `DesktopUpdates.ts`: they are renamed and do not relaunch, so wait until few remain.
+## Mind Code on Windows x64
+
+Use [Mind Code Update](https://github.com/witsdigital/mindCode/actions/workflows/mind-code-update.yml) in GitHub Actions. A push to `main` only updates the source code. The upstream release workflow only runs in `pingdotgg/t3code`.
+
+1. Choose **Run workflow** on `main` and enter a stable version such as `0.1.20`, higher than any version already distributed. Leave **Publish** unchecked to produce a downloadable Windows artifact for testing.
+2. Extract the artifact and test the installer. An installation built without an update source needs to run the new installer once. Use a lower version with the Mind Code feed to test the next in-app update.
+3. To distribute, run the workflow with **Publish** selected. Check the commit on `main` before starting. This run rebuilds and checks the Windows package, the SHA-512 in `latest.yml` and the differential update map. It uploads all three files to a draft before marking the release as latest. A published tag cannot be reused.
+
+Without [Azure Trusted Signing](#azure-trusted-signing-windows) credentials the installer is unsigned. Partial credentials fail the build. This workflow ships the desktop and bundled server for Windows x64. It does not publish standalone CLI archives, the WSL runtime, mobile apps or other desktop platforms.
+
+### Build locally
+
+Follow the [Windows installer prerequisites](00_development.md#windows-installer-prerequisites). Run these commands in PowerShell at the repository root, replacing the example version.
+
+```powershell
+$env:T3CODE_DESKTOP_UPDATE_REPOSITORY = "witsdigital/mindCode"
+vp run dist:desktop:win:x64 --build-version 0.1.20
+node -e "require('./.github/scripts/mind-code-release.cjs').verifyUpdate('release','0.1.20')"
+```
+
+This embeds the GitHub update source in the app and writes the installer and update metadata to `release/`. The build is local. For a signed release, configure [Azure Trusted Signing](#azure-trusted-signing-windows) and add `--signed`. The optional WSL runtime requires the matching Linux CLI archive.
+
+If distributing the local build manually, create a draft GitHub release at that same commit with the matching tag (for example, `v0.1.20`). Attach the generated `.exe`, its `.exe.blockmap` and `latest.yml` from the same build, keeping their original names. Publish as the latest stable release.
 
 ## Channels and triggers
+
+The upstream release workflow lives in `.github/workflows/release.yml`. Beta is a product label. The release channels are `stable` and `nightly` (plus `preview` for maintainer test builds). Changing the label strands macOS installs older than `keepMacAppName` in `DesktopUpdates.ts` because they are renamed and do not relaunch. Wait until few remain.
 
 - **Stable (`channel=stable` on `main`, or pushing a `vX.Y.Z` tag):** Manual dispatch promotes the commit from the **highest published nightly version** using its base version unless overridden. Pushing a `vX.Y.Z` tag ships that exact commit. Finalization commits version bumps to `main` using `RELEASE_APP_ID` / `RELEASE_APP_PRIVATE_KEY`.
 - **Nightly (scheduled every 30 min when new commits exist and >=6 h elapsed, or manual `channel=nightly` on `main`):** Publishes a GitHub prerelease, `nightly` desktop updater channel, `nightly` npm dist-tag, hosted `nightly` web alias, and marketing site. Does not bump versions on `main`.

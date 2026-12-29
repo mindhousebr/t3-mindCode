@@ -367,6 +367,34 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect(
+    "ships the Mind Code feed with Windows x64 and keeps previews and mock updates separate",
+    () =>
+      Effect.gen(function* () {
+        const windows = (version: string, mock = false) =>
+          createBuildConfig(
+            "win",
+            "nsis",
+            version,
+            false,
+            mock,
+            undefined,
+            undefined,
+            false,
+            "x64",
+          );
+        const release = yield* windows("0.1.19");
+        assert.deepStrictEqual(release.publish, [
+          { provider: "github", owner: "witsdigital", repo: "mindCode", releaseType: "release" },
+        ]);
+        assert.isUndefined(release.afterPack);
+        assert.isNull((yield* windows("0.1.19-preview.20261228.1")).publish);
+        assert.deepStrictEqual((yield* windows("0.1.19", true)).publish, [
+          { provider: "generic", url: "http://localhost:3000" },
+        ]);
+      }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
     Effect.gen(function* () {
       const fuses = (platform: "mac" | "linux" | "win", target: string, signed: boolean) =>

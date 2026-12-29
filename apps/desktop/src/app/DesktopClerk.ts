@@ -226,7 +226,10 @@ export const make = Effect.gen(function* () {
           return false;
         if (channelSwitchPromptOpen) return true;
         channelSwitchPromptOpen = true;
-        const requestedApp = `${baseName} (${incoming.value.stageLabel})`;
+        const requestedApp = DesktopEnvironment.formatDesktopDisplayName(
+          baseName,
+          incoming.value.stageLabel,
+        );
         const runningApp = environment.displayName;
         const targetExecPath = incoming.value.execPath;
         let switching = false;

@@ -4,7 +4,7 @@ Dictate into the composer, citation comments, diff/file annotations, PR comments
 
 ## Call Codex
 
-In an existing Codex CLI conversation, select **Call Codex** beside the microphone (the headphones on mobile), confirm **Start call**, and allow microphone access. Speak naturally and pause for a reply. Use **Mute microphone** for privacy and **End call** to disconnect. Leaving the conversation also ends the call.
+In an existing Codex CLI conversation, select **Call Codex** (the sound wave button) beside the microphone, confirm **Start call**, and allow microphone access. Speak naturally and pause for a reply. The bars next to the timer move when your microphone picks up sound. Use **Mute microphone** for privacy and **End call** to disconnect. Leaving the conversation also ends the call.
 
 Calls require a Codex CLI signed in with ChatGPT, voice access on that account, and a device that supports WebRTC. Use HTTPS or localhost in a browser. Only one call can be active per thread. Calls use your plan allowance. An API key alone won't work.
 

@@ -50,7 +50,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
-import { memoryContext } from "../mindBrain.ts";
+import { reviewedContext } from "../mindBrain.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -2234,31 +2234,31 @@ export const layer: Layer.Layer<
             pullRequests: projection.thread.pullRequests,
             compactionMessageIds: compactionMessageIds(),
           });
-      // Only attach reviewed, current data on ordinary turns in the registered checkout.
-      // Commands, recovery and detached worktrees must never inherit a different scope.
+      // Worktree membership and citations are checked against both checkouts by reviewedContext.
       const mindContext =
         Option.isSome(mindConfig) &&
         !manualResume &&
         !slashCommand &&
         !goalCommand &&
         !isProviderCommand(providerMessage) &&
-        !projection.thread.worktreePath &&
-        !projection.thread.delegatedFrom &&
-        !projection.thread.lineage.parentThreadId
+        !projection.thread.lineage.sideChat &&
+        (!projection.thread.lineage.parentThreadId || !!projection.thread.delegatedFrom)
           ? yield* projects.get(projection.thread.projectId).pipe(
               Effect.flatMap((row) =>
-                Option.isSome(row) && !row.value.archivedAt
-                  ? Effect.tryPromise(() =>
-                      memoryContext(
-                        mindConfig.value.stateDir,
-                        row.value,
-                        resolvedRuntimePolicy.cwd ?? row.value.workspaceRoot,
-                        promptText,
-                      ),
+                Option.isSome(row) && !row.value.archivedAt && !row.value.deletedAt
+                  ? reviewedContext(
+                      mindConfig.value.stateDir,
+                      row.value,
+                      resolvedRuntimePolicy.cwd ??
+                        projection.thread.worktreePath ??
+                        row.value.workspaceRoot,
+                      promptText,
+                      false,
+                      projection.thread.worktreePath,
                     )
                   : Effect.succeed(""),
               ),
-              Effect.catch(() => Effect.succeed("")),
+              Effect.orElseSucceed(() => ""),
             )
           : "";
       const turnContext = [

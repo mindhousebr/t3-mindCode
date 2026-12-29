@@ -36,7 +36,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as WorkspacePaths from "../../../workspace/WorkspacePaths.ts";
 import * as ServerConfig from "../../../config.ts";
-import { memoryContext, propose } from "../../../mindBrain.ts";
+import { reviewedContext, propose } from "../../../mindBrain.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as DateTime from "effect/DateTime";
@@ -872,23 +872,21 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
       if (
         !caller ||
         caller.projectId !== project.id ||
-        caller.worktreePath ||
-        caller.delegatedFrom ||
-        caller.lineage.parentThreadId ||
+        caller.lineage.sideChat ||
+        (caller.lineage.parentThreadId && !caller.delegatedFrom) ||
         project.archivedAt ||
         project.deletedAt
       )
         return project;
       const config = yield* ServerConfig.ServerConfig;
-      const mindBrain = yield* Effect.tryPromise(() =>
-        memoryContext(
-          config.stateDir,
-          { ...project, projectId: project.id },
-          project.workspaceRoot,
-          "details",
-          true,
-        ),
-      ).pipe(Effect.catch(() => Effect.succeed("")));
+      const mindBrain = yield* reviewedContext(
+        config.stateDir,
+        { ...project, projectId: project.id },
+        caller.worktreePath ?? project.workspaceRoot,
+        "details",
+        true,
+        caller.worktreePath,
+      );
       return mindBrain ? { ...project, mindBrain } : project;
     }),
   ),

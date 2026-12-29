@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { createVoiceCall, type CallTarget } from "@t3tools/client-runtime/voice-call";
 import { useGT } from "gt-react";
-import { MicIcon, MicOffIcon, PhoneIcon, PhoneOffIcon } from "lucide-react";
+import { AudioLinesIcon, MicIcon, MicOffIcon, PhoneOffIcon } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
@@ -16,6 +16,7 @@ import {
   DialogFooter,
 } from "../ui/dialog";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { VoiceWaveform } from "./VoiceInputPill";
 
 export function useComposerCall() {
   const [call] = useState(() => createVoiceCall(connectionAtomRuntime, appAtomRegistry));
@@ -38,6 +39,17 @@ function CallDuration() {
     <span className="text-xs tabular-nums">
       {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
     </span>
+  );
+}
+
+function CallWaveform({ call }: { call: ReturnType<typeof useComposerCall>["call"] }) {
+  const [level, setLevel] = useState(0);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Subscribe to the microphone's level.
+  useEffect(() => call.subscribeLevel(setLevel), [call]);
+  return (
+    <div className="flex w-14">
+      <VoiceWaveform level={level} />
+    </div>
   );
 }
 
@@ -86,15 +98,14 @@ export function VoiceCallControls({
           render={
             <Button
               type="button"
-              size="icon-sm"
-              variant="ghost"
+              size="icon-sm-pill"
               aria-label={title}
               disabled={disabled}
               onClick={() => setConfirm(true)}
             />
           }
         >
-          <PhoneIcon />
+          <AudioLinesIcon />
         </SharedTooltipTrigger>
         <Dialog open={confirm} onOpenChange={setConfirm}>
           <DialogPopup className="max-w-md">
@@ -131,6 +142,7 @@ export function VoiceCallControls({
       ) : (
         <>
           <CallDuration />
+          <CallWaveform call={call} />
           <SharedTooltipTrigger
             label={mute}
             render={

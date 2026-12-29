@@ -246,6 +246,44 @@ function triggerAt(
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
 }
 
+const CALL_WAVEFORM_BARS = 8;
+const CALL_WAVEFORM_HEIGHT = 14;
+const SILENT_CALL_LEVELS: ReadonlyArray<number> = Array<number>(CALL_WAVEFORM_BARS).fill(0);
+
+function CallWaveform({ call }: { call: ReturnType<typeof createVoiceCall> }) {
+  const theme = useTheme();
+  const [levels, setLevels] = useState(SILENT_CALL_LEVELS);
+  useEffect(
+    () => call.subscribeLevel((level) => setLevels((previous) => [...previous.slice(1), level])),
+    [call],
+  );
+  return (
+    <View
+      isUserInteractionEnabled={false}
+      layout={{
+        height: CALL_WAVEFORM_HEIGHT,
+        flexDirection: "row",
+        alignItems: "center",
+        gap: WAVEFORM_BAR_GAP,
+      }}
+    >
+      {levels.map((level, index) => (
+        <View
+          // Bars are positional: index is the slot, its height the level shifting through it.
+          // oxlint-disable-next-line react/no-array-index-key
+          key={index}
+          layout={{
+            width: WAVEFORM_BAR_WIDTH,
+            height:
+              WAVEFORM_BAR_MIN_HEIGHT + level * (CALL_WAVEFORM_HEIGHT - WAVEFORM_BAR_MIN_HEIGHT),
+          }}
+          style={{ background: theme.foreground, cornerRadius: WAVEFORM_BAR_WIDTH / 2 }}
+        />
+      ))}
+    </View>
+  );
+}
+
 function MobileCallControls({
   target,
   disabled,
@@ -320,10 +358,10 @@ function MobileCallControls({
       <>
         {children}
         <RoundButton
-          filled={false}
+          filled
           enabled={!disabled}
           title={m(msg("Call Codex"))}
-          icon="headphones"
+          icon="waveform"
           onPress={confirm}
         />
       </>
@@ -345,6 +383,7 @@ function MobileCallControls({
           onLoadError={media.fail}
         />
       ) : null}
+      {state.phase === "live" ? <CallWaveform call={call} /> : null}
       {state.phase === "live" ? (
         <RoundButton
           filled={state.muted}

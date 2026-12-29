@@ -50,7 +50,7 @@ export const buildInitialCursorProviderSnapshot = Effect.fn(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Grok Build is disabled in T3 Code settings.",
+        message: "Grok Build is disabled in Mind Code settings.",
       },
     });
   }
@@ -219,7 +219,7 @@ export const checkCursorProviderStatus = Effect.fn("checkCursorProviderStatus")(
         version: null,
         status: "warning",
         auth: { status: "unknown" },
-        message: "Grok Build is disabled in T3 Code settings.",
+        message: "Grok Build is disabled in Mind Code settings.",
       },
     });
   }

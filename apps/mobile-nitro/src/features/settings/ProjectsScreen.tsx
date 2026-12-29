@@ -46,6 +46,7 @@ import {
   ToggleRow,
 } from "./controls.tsx";
 import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
+import { ProjectMindBrainSection } from "./ProjectMindBrainSection.tsx";
 
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
@@ -423,6 +424,13 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
               ? m(msg("Repositories"))
               : m(msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`)
           }
+        />
+      ))}
+      {members.map((member) => (
+        <ProjectMindBrainSection
+          key={`${member.environmentId}:${member.id}:mind`}
+          member={member}
+          checkoutLabel={(members.length > 1 ? labelOf(member) : null) ?? member.workspaceRoot}
         />
       ))}
       <GroupedSection>

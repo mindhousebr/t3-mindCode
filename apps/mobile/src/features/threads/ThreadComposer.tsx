@@ -63,6 +63,7 @@ import Animated, {
   ReduceMotion,
   type SharedValue,
   useAnimatedReaction,
+  useSharedValue,
 } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -156,7 +157,9 @@ import {
   ComposerDictationButton,
   ComposerDictationError,
   ComposerDictationLevelPill,
+  CompactVoiceWaveform,
 } from "../voice-input/ComposerDictationControl";
+import { VOICE_WAVEFORM_SAMPLE_COUNT } from "../voice-input/voiceInputMetering";
 import { InspectorSheetContext } from "../layout/workspace-inspector-sheet";
 import { rawAudioChoiceAtom } from "../voice-input/VoiceInputProvider";
 import { useVoiceInputController } from "../voice-input/useVoiceInputController";
@@ -305,6 +308,23 @@ function SendActionButton(props: {
   );
 }
 
+const SILENT_AUDIO_LEVELS: ReadonlyArray<number> = Array<number>(VOICE_WAVEFORM_SAMPLE_COUNT).fill(
+  0,
+);
+
+function CallWaveform({ call }: { call: ReturnType<typeof createVoiceCall> }) {
+  const levels = useSharedValue(SILENT_AUDIO_LEVELS);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the microphone's level to the waveform's shared value, which moves the bars without re-rendering
+  useEffect(() => {
+    let history = SILENT_AUDIO_LEVELS;
+    return call.subscribeLevel((level) => {
+      history = [...history.slice(1), level];
+      levels.set(history);
+    });
+  }, [call, levels]);
+  return <CompactVoiceWaveform audioLevels={levels} />;
+}
+
 function MobileCallControls({
   target,
   disabled,
@@ -368,7 +388,7 @@ function MobileCallControls({
         <ComposerActionButton
           disabled={disabled}
           accessibilityLabel={gt`Call Codex`}
-          icon="headphones"
+          icon="waveform"
           onPress={confirm}
         />
       </>
@@ -396,6 +416,7 @@ function MobileCallControls({
           onRenderProcessGone={media.fail}
         />
       ) : null}
+      {state.phase === "live" ? <CallWaveform call={call} /> : null}
       {state.phase === "live" ? (
         <ComposerActionButton
           accessibilityLabel={state.muted ? gt`Unmute microphone` : gt`Mute microphone`}
@@ -966,7 +987,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     armAgentAwarenessLiveActivityForLocalWork({
       environmentId: props.environmentId,
       threadTitle: props.selectedThread.title,
-      projectTitle: props.environmentLabel ?? "T3 Code",
+      projectTitle: props.environmentLabel ?? "Mind Code",
     });
   };
 

@@ -19,6 +19,8 @@ export interface VoiceMedia {
     offer: (sdp: string) => void;
     connected: () => void;
     failed: (reason?: CallFailure) => void;
+    /** How loud the microphone is, from 0 to 1. */
+    level: (level: number) => void;
   }): void;
   answer(sdp: string): void;
   mute(muted: boolean): void;
@@ -36,6 +38,7 @@ export function createVoiceCall<R, E>(
 ) {
   const permissions = createCommandPermissions(runtime, WS_METHODS.voiceCall);
   const listeners = new Set<() => void>();
+  const levelListeners = new Set<(level: number) => void>();
   let state: CallState = { phase: "idle" };
   let release: (() => void) | undefined;
   const update = (next: CallState) => {
@@ -66,6 +69,9 @@ export function createVoiceCall<R, E>(
     update({ phase: "connecting", media });
     media.start({
       failed: (reason) => finish(reason ?? "failed"),
+      level(level) {
+        for (const listener of levelListeners) listener(level);
+      },
       connected() {
         if (release !== finish || state.phase !== "connecting") return;
         cancelTimeout();
@@ -104,6 +110,13 @@ export function createVoiceCall<R, E>(
       update({ ...state, muted: !state.muted });
     },
     getSnapshot: (): CallState => state,
+    /** Kept out of the snapshot: it arrives many times a second and only the waveform needs it. */
+    subscribeLevel(listener: (level: number) => void) {
+      levelListeners.add(listener);
+      return () => {
+        levelListeners.delete(listener);
+      };
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => {
