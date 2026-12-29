@@ -148,7 +148,18 @@ describe("KanbanIssueTracker", () => {
       expect(yield* keys({ query: "#3" })).toEqual(["3"]);
 
       const first = yield* tracker.listIssues({ ...list, limit: 1 });
+      expect(first.board?.columns.map(({ id, count }) => [id, count])).toEqual([
+        ["ideas", 0],
+        ["todo", 1],
+        ["done", 1],
+      ]);
       const second = yield* tracker.listIssues({ ...list, limit: 1, cursor: first.nextCursor! });
+      expect(second.items[0]?.boardCard).toEqual({
+        columnId: "todo",
+        position: 0,
+        priority: "high",
+        due: "2026-12-31",
+      });
       expect([...first.items, ...second.items].map((item) => item.key)).toEqual(["3", "12"]);
       expect(second.nextCursor).toBeNull();
     }),
@@ -231,6 +242,44 @@ describe("KanbanIssueTracker", () => {
         },
       ]);
     }),
+  );
+
+  it.effect(
+    "creates in the chosen column, reorders within a column, and patches only edited fields",
+    () =>
+      Effect.gen(function* () {
+        const fake = fakeKanban({
+          cards_create: () => answer({ result: { id: NEW_CARD, number: 13 } }),
+        });
+        const api = yield* fake.tracker;
+        const detail = yield* api.getIssue(card);
+        expect(detail.kanban?.fields.description).toBe("Ajustar botão");
+        expect(detail.kanban?.placement).toEqual({ columnId: "todo", position: 0, count: 1 });
+        yield* api.create({
+          ...target,
+          title: "Novo",
+          body: "",
+          labels: [],
+          assignees: [],
+          columnId: "ideas",
+        });
+        yield* api.setState({ ...card, state: "A fazer", columnId: "todo", position: 0 });
+        yield* api.setState({ ...card, state: "Concluído", columnId: "done", position: 1 });
+        yield* api
+          .setState({ ...card, state: "A fazer", columnId: "done", position: 1 })
+          .pipe(Effect.flip);
+        yield* api.update({ ...card, kanban: { due: null, priority: "urgent" } });
+        const at = { projectId: PROJECT, version: 4 };
+        expect(fake.writes()).toEqual([
+          { tool: "cards_create", input: { ...at, title: "Novo", columnId: "ideas" } },
+          { tool: "cards_move", input: { ...at, cardId: LOGIN_CARD, columnId: "todo", index: 0 } },
+          { tool: "cards_move", input: { ...at, cardId: LOGIN_CARD, columnId: "done", index: 1 } },
+          {
+            tool: "cards_update",
+            input: { ...at, cardId: LOGIN_CARD, due: null, priority: "urgent" },
+          },
+        ]);
+      }),
   );
 
   it.effect("refuses an unknown column or person before writing", () =>

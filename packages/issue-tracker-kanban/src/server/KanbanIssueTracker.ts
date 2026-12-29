@@ -6,6 +6,8 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import { KanbanCardFields, kanbanStageByName } from "@t3tools/contracts/issue";
 import type {
   IssueActor,
   IssueCapabilities,
@@ -43,6 +45,30 @@ const CAPABILITIES: IssueCapabilities = {
   search: true,
 };
 
+const decodeFields = Schema.decodeUnknownOption(KanbanCardFields);
+function cardDetail(board: KanbanApi.KanbanBoard, card: KanbanApi.KanbanCard) {
+  const fields = decodeFields({
+    title: card.title,
+    description: card.description ?? "",
+    priority: card.priority ?? "normal",
+    due: card.due ?? null,
+    label: card.label ?? null,
+    subtasks: (card.subtasks ?? []).map((item) => ({ ...item, done: item.done === true })),
+    checklist: (card.checklist ?? []).map((item) => ({ ...item, done: item.done === true })),
+  });
+  if (Option.isNone(fields)) return undefined;
+  return {
+    fields: fields.value,
+    files: (card.files ?? []).flatMap((file) => (file.name ? [file.name] : [])),
+    activity: (board.history ?? []).flatMap((row) => {
+      const at = iso(row.at);
+      return row.cardId === card.id && at && row.detail && row.action !== "cards_create"
+        ? [{ at, actor: row.actor?.name ?? "", detail: row.detail }]
+        : [];
+    }),
+  };
+}
+
 const COMMENTS_PAGE = 50;
 const EPOCH = "1970-01-01T00:00:00.000Z";
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu;
@@ -59,14 +85,8 @@ export function parseKanbanCardUrl(url: URL) {
 const normalize = (value: string) =>
   value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/gu, " ").trim();
 
-/** The Kanban's own rules for a column with no explicit stage, matched on its whole name. */
-const STAGES: ReadonlyArray<readonly [string, RegExp]> = [
-  ["done", /^(?:concluid[oa]s?|finalizad[oa]s?|entregues?|done|closed|cancelad[oa]s?)$/u],
-  ["todo", /^(?:a fazer|afazer|pendentes?|backlog|to do|todo|abert[oa]s?)$/u],
-];
-
 const stageOf = (column: KanbanApi.KanbanColumn) =>
-  column.overviewStage || STAGES.find(([, name]) => name.test(normalize(column.name)))?.[0];
+  column.overviewStage || kanbanStageByName(column.name);
 
 const toState = (column: KanbanApi.KanbanColumn): IssueState => ({
   category: stageOf(column) === "done" ? "closed" : "open",
@@ -104,10 +124,13 @@ const cardUrl = (projectId: string, cardId: string) =>
 interface Placed {
   readonly card: KanbanApi.KanbanCard;
   readonly column: KanbanApi.KanbanColumn;
+  readonly position: number;
 }
 
 const cardsOf = (board: KanbanApi.KanbanBoard): Placed[] =>
-  board.columns.flatMap((column) => (column.cards ?? []).map((card) => ({ card, column })));
+  board.columns.flatMap((column) =>
+    (column.cards ?? []).map((card, position) => ({ card, column, position })),
+  );
 
 function findCard(board: KanbanApi.KanbanBoard, key: string): Placed | undefined {
   const wanted = key.trim().replace(/^#/u, "").toLowerCase();
@@ -139,7 +162,7 @@ function summarizer(board: KanbanApi.KanbanBoard) {
   const { changed, moved } = cardDates(board);
   const members = membersById(board);
   const scopeName = board.name.trim();
-  return ({ card, column }: Placed): TrackerIssueSummary => {
+  return ({ card, column }: Pick<Placed, "card" | "column">): TrackerIssueSummary => {
     const state = toState(column);
     const comments = card.comments ?? [];
     const createdAt = iso(card.createdAt) ?? changed.get(card.id) ?? EPOCH;
@@ -311,7 +334,15 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
               String(card.number) === number ||
               normalize(`${card.title} ${card.description ?? ""}`).includes(query),
           )
-          .map(toSummary)
+          .map((placed) => ({
+            ...toSummary(placed),
+            boardCard: {
+              columnId: placed.column.id,
+              position: placed.position,
+              ...(placed.card.priority ? { priority: placed.card.priority } : {}),
+              ...(placed.card.due ? { due: placed.card.due } : {}),
+            },
+          }))
           .filter(
             (issue) =>
               (input.state === "all" || issue.state.category === input.state) &&
@@ -322,7 +353,20 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
           .toSorted((a, b) => (a[by] < b[by] ? 1 : a[by] > b[by] ? -1 : 0));
         const start = offsetOf(input.cursor);
         const end = start + input.limit;
+        const counts = new Map<string, number>();
+        for (const { boardCard } of found) {
+          counts.set(boardCard.columnId, (counts.get(boardCard.columnId) ?? 0) + 1);
+        }
         return {
+          board: {
+            name: board.name.trim() || board.id,
+            columns: board.columns.map((column) => ({
+              id: column.id,
+              name: toState(column).name,
+              stage: stageOf(column),
+              count: counts.get(column.id) ?? 0,
+            })),
+          },
           items: found.slice(start, end),
           nextCursor: end < found.length ? String(end) : null,
         };
@@ -338,13 +382,22 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
       }),
 
       getIssue: Effect.fn("KanbanIssueTracker.getIssue")(function* (input) {
-        const { board, card, column } = yield* readCard("getIssue", input);
+        const { board, card, column, position } = yield* readCard("getIssue", input);
+        const kanbanDetail = input.brief ? undefined : cardDetail(board, card);
         const summary = summarizer(board)({ card, column });
         const page = commentsPage(card, summary.url, 0);
         const states = new Map(board.columns.map((entry) => [toState(entry).name, toState(entry)]));
         return {
           ...summary,
           body: toBody(board, card),
+          ...(kanbanDetail
+            ? {
+                kanban: {
+                  ...kanbanDetail,
+                  placement: { columnId: column.id, position, count: column.cards?.length ?? 0 },
+                },
+              }
+            : {}),
           viewer: null,
           viewerPermissions: {
             setState: true,
@@ -368,9 +421,16 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
 
       create: Effect.fn("KanbanIssueTracker.create")(function* (input) {
         const board = yield* kanban.board(input.scope);
-        const column = board.columns.find((entry) => stageOf(entry) === "todo") ?? board.columns[0];
+        const column =
+          input.columnId !== undefined
+            ? board.columns.find((entry) => entry.id === input.columnId)
+            : (board.columns.find((entry) => stageOf(entry) === "todo") ?? board.columns[0]);
         if (column === undefined) {
-          return yield* KanbanApi.fail("create", "failed", "This Kanban project has no columns.");
+          return yield* KanbanApi.fail(
+            "create",
+            "failed",
+            "The destination column is unavailable in this Kanban project.",
+          );
         }
         const assignees = yield* memberIds("create", board, input.assignees);
         const created = yield* kanban.write("cards_create", board.id, {
@@ -415,6 +475,7 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
         const { board, card } = yield* readCard("update", input);
         yield* kanban.write("cards_update", board.id, {
           cardId: card.id,
+          ...input.kanban,
           ...(input.labels === undefined ? {} : { tags: input.labels }),
           ...(input.assignees === undefined
             ? {}
@@ -424,7 +485,11 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
 
       setState: Effect.fn("KanbanIssueTracker.setState")(function* (input) {
         const { board, card, column } = yield* readCard("setState", input);
-        const named = board.columns.filter((entry) => toState(entry).name === input.state);
+        const named = board.columns.filter(
+          (entry) =>
+            toState(entry).name === input.state &&
+            (input.columnId === undefined || entry.id === input.columnId),
+        );
         const [target] = named;
         if (target === undefined || named.length > 1) {
           return yield* KanbanApi.fail(
@@ -435,8 +500,12 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, KanbanApi.Kan
               : `Several columns are called "${input.state}". Move this card in the Kanban.`,
           );
         }
-        if (target.id === column.id) return;
-        yield* kanban.write("cards_move", board.id, { cardId: card.id, columnId: target.id });
+        if (target.id === column.id && input.position === undefined) return;
+        yield* kanban.write("cards_move", board.id, {
+          cardId: card.id,
+          columnId: target.id,
+          ...(input.position === undefined ? {} : { index: input.position }),
+        });
       }),
 
       listCandidates: Effect.fn("KanbanIssueTracker.listCandidates")(function* (input) {

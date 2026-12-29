@@ -88,6 +88,7 @@ import {
   PullRequestMetaLine,
   PullRequestStateGlyph,
 } from "../pullRequest/pullRequestPresentation";
+import { KanbanCardDetail } from "./KanbanCardDetail";
 import { IssueCommentComposer } from "./IssueCommentComposer";
 import { IssueDetailGhost } from "./IssueDetailGhost";
 import { IssueThreadLinks } from "./IssueThreadLinks";
@@ -456,6 +457,7 @@ export function IssueDetailPanel({
   url,
   threadRef = null,
   listEntry = null,
+  kanbanPage = false,
   onSelectPullRequest,
   onSelectIssue,
 }: {
@@ -465,6 +467,7 @@ export function IssueDetailPanel({
   url?: string | undefined;
   /** The list row this issue was opened from, shown until the detail arrives. */
   listEntry?: IssueListEntry | null;
+  kanbanPage?: boolean;
   threadRef?: ScopedThreadRef | null;
   /** Opens a linked change request beside this one; absent, the link goes to the host. */
   onSelectPullRequest?: ((reference: PullRequestRef) => void) | undefined;
@@ -644,12 +647,12 @@ export function IssueDetailPanel({
     else setEditing(null);
   };
 
-  const moveTo = async (state: string) => {
+  const moveTo = async (state: string, placement?: { columnId: string; position: number }) => {
     if (changingState) return;
     setChangingState(true);
     const result = await setState({
       environmentId,
-      input: { ...reference, state },
+      input: { ...reference, state, ...placement },
     });
     setChangingState(false);
     if (result._tag === "Failure") {
@@ -711,6 +714,74 @@ export function IssueDetailPanel({
       </span>
     );
 
+  if (kanbanPage && detail.tracker === "kanban") {
+    return (
+      <PullRequestMarkdownContext value={markdownContext}>
+        <KanbanCardDetail
+          environmentId={environmentId}
+          reference={reference}
+          detail={detail}
+          cwd={cwd}
+          writable={!blocked}
+          stateControl={
+            <>
+              {stateControl}
+              {access.cardMoves.length ? (
+                <div className="flex gap-1">
+                  {access.cardMoves.map(({ title, placement }) => (
+                    <Button
+                      key={placement.position}
+                      size="xs"
+                      variant="outline"
+                      disabled={changingState}
+                      onClick={() => void moveTo(detail.state.name, placement)}
+                    >
+                      {title}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+            </>
+          }
+          assignees={
+            <IssueAssigneePicker
+              environmentId={environmentId}
+              reference={reference}
+              detail={detail}
+              allowed={canAssign}
+              disabledReason={
+                blocked ?? gt`Changing assignees needs triage access on this tracker.`
+              }
+            />
+          }
+          comments={comments}
+          older={
+            canLoadOlder && nextCursor ? (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={loadingOlder}
+                onClick={() => void loadOlder()}
+              >
+                <T>Load older comments</T>
+              </Button>
+            ) : null
+          }
+          composer={
+            <IssueCommentComposer
+              inline
+              environmentId={environmentId}
+              reference={reference}
+              issueUrl={detail.url}
+              blocked={canComment ? null : (blocked ?? gt`You cannot comment here.`)}
+              audiences={false}
+            />
+          }
+          openSource={(event) => void openLink(detail.url, { event })}
+        />
+      </PullRequestMarkdownContext>
+    );
+  }
   return (
     <div className="relative flex h-full min-h-0 flex-col">
       <div

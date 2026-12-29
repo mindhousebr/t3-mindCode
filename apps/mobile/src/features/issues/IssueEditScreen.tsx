@@ -1,5 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
+import { issueScopeLabel, issueEditField } from "@t3tools/client-runtime/issue-presentation";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
@@ -25,7 +25,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const access = useIssueAccess(params, detail);
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const isTitle = params.field === "title";
-  const original = detail ? (isTitle ? detail.title : detail.body) : null;
+  const { original, patch, maxLength } = issueEditField(detail, isTitle);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
@@ -33,7 +33,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
   const inFlight = useRef(false);
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
-  const invalid = isTitle && value.trim().length === 0;
+  const invalid = value.length > maxLength || (isTitle && value.trim().length === 0);
   const save = async () => {
     if (!allowed || unchanged || invalid || inFlight.current) return;
     inFlight.current = true;
@@ -42,7 +42,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
     const failure = issueCommandError(
       await update({
         ...target,
-        input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+        input: { ...target.input, ...patch(value) },
       }),
       m,
     );
@@ -78,7 +78,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
         placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
         placeholderTextColorClassName="accent-foreground-muted"
-        maxLength={isTitle ? 1024 : 65536}
+        maxLength={maxLength}
         value={value}
         onChangeText={setDraft}
         returnKeyType={isTitle ? "done" : undefined}

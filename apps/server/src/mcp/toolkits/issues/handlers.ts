@@ -154,7 +154,7 @@ const make = Effect.gen(function* () {
 
   const readIssue = (target: ResolvedTarget) =>
     target.issue === undefined
-      ? issues.detail({ ...refOf(target), brief: true })
+      ? issues.detail({ ...refOf(target), brief: target.tracker !== "kanban" })
       : Effect.succeed(target.issue);
 
   /** A link needs the issue's URL, which a key-only reference does not carry; one read fills it. */
@@ -241,6 +241,7 @@ const make = Effect.gen(function* () {
           updatedAt: detail.updatedAt,
           closedAt: detail.closedAt,
           body: detail.body,
+          ...(detail.kanban ? { kanbanFields: detail.kanban.fields } : {}),
           comments: detail.comments.map((comment) => ({
             id: comment.id,
             author: comment.author?.login ?? null,
@@ -263,6 +264,7 @@ const make = Effect.gen(function* () {
         const scope = yield* requireProjectScope(input.projectId, { scope: input.scope });
         const created = yield* issues.create({
           ...scope,
+          ...(input.columnId ? { columnId: input.columnId } : {}),
           title: input.title,
           body: input.body ?? "",
           labels: input.labels ?? [],
@@ -283,12 +285,21 @@ const make = Effect.gen(function* () {
         return identityOf(target);
       }),
     ),
+    update_kanban_card: McpToolAccess.writesWithCapability((input) =>
+      Effect.gen(function* () {
+        const target = yield* resolveTarget(input);
+        yield* issues.update({ ...refOf(target), kanban: input.fields });
+        return identityOf(target);
+      }),
+    ),
     set_issue_state: McpToolAccess.writesWithCapability((input) =>
       Effect.gen(function* () {
         const target = yield* resolveTarget(input);
         yield* issues.setState({
           ...refOf(target),
           state: input.state,
+          ...(input.columnId ? { columnId: input.columnId } : {}),
+          ...(input.position !== undefined ? { position: input.position } : {}),
         });
         return identityOf(target);
       }),

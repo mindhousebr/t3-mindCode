@@ -12,6 +12,7 @@ import { CommandPalette } from "./CommandPaletteHost";
 import { toastManager } from "./ui/toast";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId } from "../composerDraftStore";
+import type { useProjectScans } from "../onboarding/useProjectScans";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -28,6 +29,8 @@ const scopes = vi.hoisted(() => ({
   isBrowsePending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
+  projectScans: vi.fn<typeof useProjectScans>(),
+  scratchEnvironmentId: null as EnvironmentId | null,
   projects: [] as EnvironmentProject[],
   remoteProviders: [] as ServerProvider[],
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -47,6 +50,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
+  scopes.projectScans.mockReset().mockReturnValue([]);
+  scopes.scratchEnvironmentId = null;
   scopes.projects = [];
   scopes.remoteProviders = [];
   scopes.browse.mockClear();
@@ -83,9 +88,12 @@ vi.mock("../hooks/useSettings", async (original) => ({
 }));
 vi.mock("../hooks/useScratchProject", () => ({
   useScratchProject: () => ({
-    scratchEnvironmentId: () => null,
+    scratchEnvironmentId: () => scopes.scratchEnvironmentId,
     scratchWorkspaceRootFor: () => null,
   }),
+}));
+vi.mock("../onboarding/useProjectScans", () => ({
+  useProjectScans: scopes.projectScans,
 }));
 vi.mock("../hooks/useHandleNewThread", () => ({
   useHandleNewThread: () => ({
@@ -214,6 +222,66 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
+
+it("offers project creation and discovered folders from the new-thread picker", async () => {
+  setup();
+  scopes.scratchEnvironmentId = environmentId;
+  const workspaceRoot = "/workspace/sample-repo";
+  scopes.projectScans.mockImplementation((environmentIds) =>
+    environmentIds.map((environmentId) => ({
+      environmentId,
+      data: {
+        scannedAt: "2026-12-13T00:00:00.000Z",
+        candidates: [
+          {
+            path: workspaceRoot,
+            title: "Sample repository",
+            sources: ["codex"],
+            threadCount: 1,
+            lastActiveAt: null,
+            alreadyImported: false,
+            git: { remoteKey: null, repository: null },
+          },
+        ],
+      },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    })),
+  );
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette());
+  await expect.element(page.getByRole("option", { name: "New thread in..." })).toBeVisible();
+  expect(scopes.projectScans).toHaveBeenLastCalledWith([]);
+  await page.getByRole("option", { name: "New thread in..." }).click();
+
+  await expect
+    .element(page.getByRole("option", { name: /^No project/ }))
+    .toHaveAttribute("data-active");
+  await expect.element(page.getByRole("option", { name: "New project" })).toBeVisible();
+  await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+  const suggestion = page.getByRole("option", { name: /Sample repository/ });
+  await expect.element(suggestion).toBeVisible();
+  expect(scopes.projectScans).toHaveBeenLastCalledWith([environmentId]);
+
+  await page.getByRole("option", { name: "Add project" }).click();
+  await expect.element(page.getByRole("option", { name: /^Local folder/ })).toBeVisible();
+  await expect.element(suggestion).toBeVisible();
+  await userEvent.keyboard("{Backspace}");
+  await expect.element(page.getByRole("option", { name: "Add project" })).toBeVisible();
+  await page.getByRole("combobox").fill(workspaceRoot);
+  await suggestion.click();
+
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+  expect(scopes.addProject).toHaveBeenCalledWith({
+    environmentId,
+    input: expect.objectContaining({ workspaceRoot }),
+  });
+  expect(scopes.openDraft).toHaveBeenCalledWith({
+    environmentId,
+    projectId: scopes.addProject.mock.calls[0]?.[0]?.input.projectId,
+  });
+});
 
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();

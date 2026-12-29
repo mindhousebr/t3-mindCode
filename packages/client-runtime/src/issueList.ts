@@ -1,4 +1,12 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  MIND_KANBAN_HOST,
+  kanbanStageByName,
+  type IssueBoard,
+  type IssueState,
+  type IssueListInput,
+} from "@t3tools/contracts/issue";
+import { msg, type M } from "gt-i18n";
 import type {
   IssueListCursors,
   IssueListEntry,
@@ -18,6 +26,19 @@ import type { EnvironmentProject } from "./state/shell.ts";
 
 export interface EnvironmentIssueEntry extends IssueListEntry {
   readonly environmentId: EnvironmentId;
+}
+
+export const MIND_KANBAN_NAME = "Kanban da Mind";
+
+export function kanbanListInput(query: string): IssueListInput {
+  const text = issueSearchQuery(query).replace(/^MIN-0*(\d+)$/iu, "#$1");
+  return {
+    host: MIND_KANBAN_HOST,
+    state: "all",
+    involvement: "all",
+    limit: 200,
+    ...(text ? { query: text } : {}),
+  };
 }
 
 /** Rows from every environment that answered, with any continuation pages laid over them. */
@@ -239,6 +260,226 @@ export function issueOrder(sort: IssueListSort) {
 
 const issueScopeKey = ({ host, scope }: Pick<IssueScopeRef, "host" | "scope">) =>
   `${host} ${scope}`.toLowerCase();
+
+// A host-filtered listing still advertises all trackers for the ordinary Issues picker.
+export function kanbanPages(held: ReadonlyMap<EnvironmentId, HeldIssuePage>) {
+  return new Map(
+    [...held].map(
+      ([id, page]) =>
+        [
+          id,
+          {
+            ...page,
+            answer: {
+              ...page.answer,
+              trackers: page.answer.trackers.filter((tracker) => tracker.tracker === "kanban"),
+            },
+          },
+        ] as const,
+    ),
+  );
+}
+
+type KanbanColumn = IssueBoard["columns"][number] & {
+  readonly cards: EnvironmentIssueEntry[];
+};
+
+export function kanbanBoards(
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  rows: ReadonlyArray<EnvironmentIssueEntry>,
+  scopeId: string | undefined,
+  resolve: M,
+  legacy?: { scope: string; states: readonly IssueState[] } | null,
+) {
+  const boards = new Map<
+    string,
+    {
+      name: string;
+      target: IssueScopeRef & { environmentId: EnvironmentId };
+      ordered: boolean;
+      saved: boolean;
+      columns: Map<string, KanbanColumn>;
+    }
+  >();
+  for (const [environmentId, { answer }] of held) {
+    for (const { tracker, scope, board, projectId, host } of answer.scopes ?? []) {
+      if (
+        tracker !== "kanban" ||
+        (boards.has(scope) && ("saved" in answer || !boards.get(scope)?.saved))
+      )
+        continue;
+      boards.set(scope, {
+        name: board?.name ?? scope,
+        target: { environmentId, tracker, scope, projectId, host },
+        ordered: !!board,
+        saved: "saved" in answer,
+        columns: new Map(
+          (board?.columns ?? []).map((column) => [column.id, { ...column, cards: [] }]),
+        ),
+      });
+    }
+  }
+  for (const row of rows) {
+    if (row.tracker !== "kanban") continue;
+    // Earlier servers only supply state names and rows, without the empty columns.
+    const board = boards.get(row.scope) ?? {
+      name: row.scopeName ?? row.projectTitle,
+      target: {
+        environmentId: row.environmentId,
+        tracker: row.tracker,
+        scope: row.scope,
+        host: row.host,
+        projectId: row.projectId,
+      },
+      ordered: !!row.boardCard,
+      saved: false,
+      columns: new Map<string, KanbanColumn>(),
+    };
+    if (!board.ordered) board.name = row.scopeName ?? row.projectTitle;
+    boards.set(row.scope, board);
+    const id = row.boardCard?.columnId ?? row.state.name;
+    const column: KanbanColumn = board.columns.get(id) ?? {
+      id,
+      name: row.state.name,
+      stage: row.state.category === "closed" ? "done" : kanbanStageByName(row.state.name),
+      count: 0,
+      cards: [],
+    };
+    column.cards.push(row);
+    board.columns.set(id, column);
+  }
+  const active = legacy && boards.get(legacy.scope);
+  if (active && !active.ordered) {
+    for (const state of legacy.states) {
+      if (!active.columns.has(state.name))
+        active.columns.set(state.name, {
+          id: state.name,
+          name: state.name,
+          stage: state.category === "closed" ? "done" : kanbanStageByName(state.name),
+          cards: [],
+          count: 0,
+        });
+    }
+  }
+  const order = ["todo", "doing", "review", "other", "done"];
+  const projects = [...boards]
+    .map(([scope, board]) => ({
+      scope,
+      target: board.target,
+      ordered: board.ordered,
+      name: board.name,
+      columns: [...board.columns.values()]
+        .sort((a, b) => order.indexOf(a.stage) - order.indexOf(b.stage))
+        .map((column) => ({
+          ...column,
+          count: Math.max(column.count, column.cards.length),
+          cards: column.cards.sort(
+            (a, b) => (a.boardCard?.position ?? 0) - (b.boardCard?.position ?? 0),
+          ),
+        })),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const stages = (
+    [
+      ["todo", resolve(msg("To do"))],
+      ["doing", resolve(msg("In progress"))],
+      ["review", resolve(msg("In testing"))],
+      ["other", resolve(msg("Other stages"))],
+      ["done", resolve(msg("Done"))],
+    ] as const
+  ).map(([id, name]) => {
+    const columns = projects.flatMap((project) =>
+      project.columns.filter((column) => column.stage === id),
+    );
+    return {
+      id,
+      name,
+      stage: id,
+      count: columns.reduce((count, column) => count + column.count, 0),
+      cards: columns.flatMap((column) => column.cards),
+    };
+  });
+  const overview = {
+    name: resolve(msg("All projects")),
+    scope: "",
+    columns: stages.filter(
+      (column) => (column.id !== "other" && column.id !== "doing") || column.count > 0,
+    ),
+  };
+  const choices = [overview, ...projects];
+  const current = choices.find((board) => board.scope === scopeId) ?? overview;
+  return { choices, current, projects };
+}
+
+export type KanbanProject = ReturnType<typeof kanbanBoards>["projects"][number];
+
+export function kanbanDestination(
+  project: KanbanProject,
+  source: EnvironmentIssueEntry,
+  columnId: string,
+  overview: boolean,
+  anchor?: EnvironmentIssueEntry,
+  after = false,
+) {
+  if (project.scope !== source.scope) return null;
+  const local = anchor?.scope === source.scope ? anchor : undefined;
+  const destinations = project.columns.filter((column) =>
+    overview ? column.stage === columnId : column.id === columnId,
+  );
+  const column =
+    destinations.find((entry) => entry.id === (local?.boardCard?.columnId ?? local?.state.name)) ??
+    (destinations.length === 1 ? destinations[0] : undefined);
+  if (!column) return null;
+  const same = column.id === (source.boardCard?.columnId ?? source.state.name);
+  if (!project.ordered || !source.boardCard) return same ? null : { state: column.name };
+  if (local?.url === source.url) return null;
+  const from = source.boardCard.position;
+  const index = local?.boardCard?.position;
+  if (index === undefined && same) return null;
+  // Mind removes the moving card before inserting it at the requested index.
+  const position =
+    index === undefined ? undefined : index + Number(after) - Number(same && from < index);
+  if (same && position === from) return null;
+  return {
+    state: column.name,
+    columnId: column.id,
+    ...(position === undefined ? {} : { position }),
+  };
+}
+
+export function kanbanMobileList(
+  held: ReadonlyMap<EnvironmentId, HeldIssuePage>,
+  rows: ReadonlyArray<EnvironmentIssueEntry>,
+  scope: string,
+  stage: string | null,
+  resolve: M,
+) {
+  const { projects, choices, current } = kanbanBoards(held, rows, scope, resolve);
+  const activeColumn = current.columns.find((column) => column.id === stage);
+  const project = projects.find((item) => item.scope === current.scope);
+  return {
+    choices,
+    current,
+    project,
+    activeColumn,
+    entries: activeColumn?.cards ?? current.columns.flatMap((column) => column.cards),
+  };
+}
+
+export function kanbanNewCard(project: KanbanProject, title: string, columnId?: string, body = "") {
+  const { environmentId, ...target } = project.target;
+  return {
+    environmentId,
+    input: {
+      ...target,
+      title: title.trim(),
+      body,
+      labels: [],
+      assignees: [],
+      ...(project.ordered && columnId ? { columnId } : {}),
+    },
+  };
+}
 
 export function groupIssues(
   held: ReadonlyMap<EnvironmentId, HeldIssuePage>,

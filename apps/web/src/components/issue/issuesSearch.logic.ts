@@ -7,6 +7,8 @@ import type { IssueListTarget } from "@t3tools/client-runtime/state/issues";
 import { boundIssueFilterText } from "./issueListPreferences";
 import type { IssuesSearch } from "./IssuesPage";
 
+export const KANBAN_SEARCH = { issueView: "kanban", who: "all", status: "all" } as const;
+
 // The router reads a bare `key=42` as a number.
 const bounded = (value: unknown): string | undefined => {
   const text = typeof value === "number" ? String(value) : value;
@@ -33,6 +35,8 @@ const projectPairs = (raw: unknown): IssuesSearch["hideProjects"] => {
 // Every optional key is an own key, even when undefined: the router lays these over the parent
 // route's unvalidated search, where a key left out would keep its raw value.
 export const issuesSearchFromUrl = (raw: Record<string, unknown>): IssuesSearch => ({
+  issueView: raw.issueView === "kanban" ? "kanban" : undefined,
+  board: raw.issueView === "kanban" ? bounded(raw.board) : undefined,
   who:
     raw.who === "assigned" || raw.who === "authored" || raw.who === "mentioned" ? raw.who : "all",
   status: raw.status === "closed" || raw.status === "all" ? raw.status : "open",

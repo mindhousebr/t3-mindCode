@@ -37,6 +37,7 @@ export function IssueCommentComposer({
   issueUrl,
   blocked,
   audiences,
+  inline = false,
 }: {
   environmentId: EnvironmentId;
   reference: IssueRef;
@@ -45,6 +46,7 @@ export function IssueCommentComposer({
   blocked: string | null;
   /** Each comment is an internal note unless the viewer picks a reply to the customer. */
   audiences: boolean;
+  inline?: boolean;
 }) {
   const m = useMessages();
   const gt = useGT();
@@ -100,7 +102,9 @@ export function IssueCommentComposer({
     speech.preparing || (body.trim().length === 0 && !speech.blocksSubmission) || locked;
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3">
+    <div
+      className={inline ? "relative" : "pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3"}
+    >
       <ComposerSurface.Shell className="pointer-events-auto">
         <ComposerSurface.Host
           className={audiences && audience === "internal" ? "bg-warning-surface" : undefined}
@@ -202,6 +206,7 @@ export function IssueCommentComposer({
       {/* The chat composer's bottom inset, so the two cards line up side by side. */}
       <div
         aria-hidden
+        hidden={inline}
         className="h-[calc(env(safe-area-inset-bottom)+1rem)] sm:h-[calc(env(safe-area-inset-bottom)+1.25rem)]"
       />
     </div>

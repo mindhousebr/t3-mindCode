@@ -3,6 +3,12 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
   groupIssues,
+  kanbanListInput,
+  kanbanPages,
+  kanbanMobileList,
+  kanbanNewCard,
+  MIND_KANBAN_NAME,
+  type KanbanProject,
   holdIssuePages,
   issueFilterScopes,
   issueOrder,
@@ -31,7 +37,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -43,7 +49,7 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useProjects } from "../../state/entities";
-import { issueEnvironment, useIssueList } from "../../state/issues";
+import { issueEnvironment, useIssueList, refreshIssueLists } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentPresentations } from "../../state/presentation";
 import { appReturningAtom } from "../../state/threads";
@@ -110,6 +116,61 @@ const rowKey = (item: EnvironmentIssueEntry) =>
     issueKey: item.key,
   });
 
+function NewKanbanCard({
+  project,
+  columnId,
+}: {
+  project: KanbanProject;
+  columnId: string | undefined;
+}) {
+  const gt = useGT();
+  const allowed = useAtomValue(
+    issueEnvironment.create.permissionAtom(project.target.environmentId),
+  );
+  const create = useAtomCommand(issueEnvironment.create);
+  const [title, setTitle] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!allowed) return null;
+  const submit = async () => {
+    if (!title?.trim() || busy) return;
+    setBusy(true);
+    const result = await create(kanbanNewCard(project, title, columnId));
+    setBusy(false);
+    if (result._tag === "Success") {
+      setTitle(null);
+      refreshIssueLists(project.target.environmentId);
+    }
+  };
+  return (
+    <View className="gap-2 px-4 py-2">
+      {title === null ? (
+        <Button label={gt`New card`} onPress={() => setTitle("")} />
+      ) : (
+        <>
+          <TextInput
+            autoFocus
+            editable={!busy}
+            maxLength={240}
+            value={title}
+            onChangeText={setTitle}
+            placeholder={gt`Title`}
+            className="min-h-12 rounded-xl bg-grouped-card px-4 text-base text-foreground"
+            onSubmitEditing={() => void submit()}
+          />
+          <View className="flex-row gap-2">
+            <Button label={gt`Cancel`} onPress={() => setTitle(null)} disabled={busy} />
+            <Button
+              label={gt`Create card`}
+              onPress={() => void submit()}
+              disabled={busy || !title.trim()}
+            />
+          </View>
+        </>
+      )}
+    </View>
+  );
+}
+
 export function IssuesScreen(
   props: {
     readonly sidebar?: boolean;
@@ -145,21 +206,27 @@ export function IssuesScreen(
   const query = tab.searchMode === "resting" ? "" : debouncedQuery;
   const [state, setState] = useState<IssueListState>("open");
   const [involvement, setInvolvement] = useState<IssueInvolvement>("all");
-  const [project, setProject] = useAtom(issueProjectFilterAtom);
+  const [kanban, setKanban] = useState(false);
+  const [board, setBoard] = useState("");
+  const [stage, setStage] = useState<string | null>(null);
+  const [issueProject, setProject] = useAtom(issueProjectFilterAtom);
+  const project = kanban ? null : issueProject;
   const navigation = useNavigation();
   const [{ labels, assignee }, setFilters] = useAtom(issueListFiltersAtom);
   const { themeAppearance } = useAppearancePreferences();
   const [sort, setSort] = useState<IssueListSort>("updated");
-  const listInput: IssueListInput = {
-    ...DEFAULT_ISSUE_LIST_INPUT,
-    state,
-    involvement,
-    ...(project === null ? {} : { projectId: project.projectId }),
-    ...(query ? { query } : {}),
-    ...(labels.length > 0 ? { labels } : {}),
-    ...(assignee === null ? {} : { assignee: assignee.login }),
-    ...(sort === "updated" ? {} : { sort }),
-  };
+  const listInput: IssueListInput = kanban
+    ? kanbanListInput(query)
+    : {
+        ...DEFAULT_ISSUE_LIST_INPUT,
+        state,
+        involvement,
+        ...(project === null ? {} : { projectId: project.projectId }),
+        ...(query ? { query } : {}),
+        ...(labels.length > 0 ? { labels } : {}),
+        ...(assignee === null ? {} : { assignee: assignee.login }),
+        ...(sort === "updated" ? {} : { sort }),
+      };
   const capable = environments.filter(
     (environment) =>
       configs.get(environment.environmentId)?.environment.capabilities.issues === true,
@@ -242,8 +309,10 @@ export function IssuesScreen(
           (candidate) =>
             candidate.environmentId === project.environmentId && candidate.id === project.projectId,
         );
-  const groups = groupIssues(held, query, scopedProjects, sort);
-  const entries = groups.flatMap((group) => group.rows).sort(issueOrder(sort));
+  const groups = groupIssues(kanban ? kanbanPages(held) : held, query, scopedProjects, sort);
+  const all = groups.flatMap((group) => group.rows);
+  const view = kanban ? kanbanMobileList(held, all, board, stage, messages) : null;
+  const entries = view?.entries ?? all.sort(issueOrder(sort));
   const filterScopes = issueFilterScopes(held, scopedProjects);
   const orderedProjects = useProjectsInSidebarOrder(
     issueProjectChoices(projects, {
@@ -336,7 +405,7 @@ export function IssuesScreen(
   };
   // The Android header's filter button opens every filter, as the pull request list's does.
   const headerMenu: PullRequestFilterMenu | null =
-    Platform.OS === "android"
+    !kanban && Platform.OS === "android"
       ? {
           actions: [
             {
@@ -439,6 +508,7 @@ export function IssuesScreen(
         keyboardShouldPersistTaps="handled"
         renderItem={({ item }) => (
           <IssueListRow
+            kanban={kanban}
             item={item}
             onSelect={selectIssue}
             selected={isSelectedIssueRow(selectedKey, item)}
@@ -459,114 +529,169 @@ export function IssuesScreen(
                   : FILTER_ROW_STYLE
               }
             >
-              <SavedViewsMenu<IssueSavedViewScope>
-                read={(preferences) => preferences.issueSavedViews}
-                write={(issueSavedViews) => ({ issueSavedViews })}
-                list="issue"
-                suggestedName={involvement === "assigned" ? gt`Issues Assigned to Me` : ""}
-                matches={issueViewMatches}
-                scope={{
-                  query: tab.searchMode === "resting" ? "" : tab.query,
-                  state,
-                  involvement,
-                  sort,
-                  labels,
-                  assignee,
-                  projectId: project?.projectId,
-                  projectEnvironmentId: project?.environmentId,
-                }}
-                onApply={(view) => {
-                  setState(view.state);
-                  setInvolvement(view.involvement);
-                  setProject(
-                    view.projectId !== undefined && view.projectEnvironmentId !== undefined
-                      ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
-                      : null,
-                  );
-                  setSort(view.sort);
-                  setFilters({ labels: view.labels, assignee: view.assignee });
-                  const viewQuery = view.query.trim();
-                  workspace.dispatch(
-                    viewQuery
-                      ? { type: "search", tab: "issues" }
-                      : { type: "cancel", tab: "issues", scrollToTop: true },
-                  );
-                  workspace.dispatch({ type: "query", tab: "issues", query: viewQuery });
-                  scrollToTop();
-                }}
-              />
-              <ListFilterMenu
-                label={messages(STATES[state])}
-                active={state !== "open"}
-                accessibilityLabel={gt`Filter by state`}
-                actions={choices(STATES, state, messages)}
-                onSelect={(id) => {
-                  setState(id as IssueListState);
-                  scrollToTop();
-                }}
-              />
-              <ListFilterMenu
-                label={messages(INVOLVEMENT[involvement])}
-                active={involvement !== "all"}
-                accessibilityLabel={gt`Filter by involvement`}
-                actions={choices(INVOLVEMENT, involvement, messages)}
-                onSelect={(id) => {
-                  setInvolvement(id as IssueInvolvement);
-                  scrollToTop();
-                }}
-              />
-              <ListFilterMenu
-                label={selectedProject?.title ?? gt({ context: "filter menu" })`Project`}
-                active={project !== null}
-                accessibilityLabel={gt`Filter by project`}
-                actions={projectMenuActions()}
-                onSelect={(id) => {
-                  selectProjectChoice(id);
-                  scrollToTop();
-                }}
-              />
               <Chip
-                label={
-                  labels.length === 0
-                    ? gt`Labels`
-                    : labels.length === 1
-                      ? labels[0]!
-                      : gt`Labels ${{ count: labels.length }}`
-                }
-                selected={labels.length > 0}
-                trailingIcon="chevron.down"
+                label={MIND_KANBAN_NAME}
+                selected={kanban}
                 glass
                 colorScheme={themeAppearance}
-                accessibilityLabel={gt`Filter by label`}
-                onPress={() =>
-                  navigation.navigate("IssueFilterSearch", { kind: "labels", scopes: filterScopes })
-                }
-              />
-              <Chip
-                label={assignee === null ? gt`Assignee` : (assignee.name ?? assignee.login)}
-                selected={assignee !== null}
-                trailingIcon="chevron.down"
-                glass
-                colorScheme={themeAppearance}
-                accessibilityLabel={gt`Filter by assignee`}
-                onPress={() =>
-                  navigation.navigate("IssueFilterSearch", {
-                    kind: "assignee",
-                    scopes: filterScopes,
-                  })
-                }
-              />
-              <ListFilterMenu
-                label={messages(SORTS[sort])}
-                active={sort !== "updated"}
-                accessibilityLabel={gt`Sort issues`}
-                actions={choices(SORTS, sort, messages)}
-                onSelect={(id) => {
-                  setSort(id as IssueListSort);
+                onPress={() => {
+                  setKanban(!kanban);
                   scrollToTop();
                 }}
               />
+              {view ? (
+                <>
+                  <ListFilterMenu
+                    label={view.current.name}
+                    active={!!view.current.scope}
+                    accessibilityLabel={gt`Project`}
+                    actions={view.choices.map((p) => ({
+                      id: p.scope || "all",
+                      title: p.name,
+                      state: p.scope === view.current.scope ? ("on" as const) : ("off" as const),
+                    }))}
+                    onSelect={(id) => {
+                      setBoard(id === "all" ? "" : id);
+                      setStage(null);
+                      scrollToTop();
+                    }}
+                  />
+                  {view.current.columns.map((column) => (
+                    <Chip
+                      key={column.id}
+                      label={column.name + " · " + column.count}
+                      selected={stage === column.id}
+                      glass
+                      colorScheme={themeAppearance}
+                      onPress={() => {
+                        setStage(stage === column.id ? null : column.id);
+                        scrollToTop();
+                      }}
+                    />
+                  ))}
+                </>
+              ) : (
+                <>
+                  <SavedViewsMenu<IssueSavedViewScope>
+                    read={(preferences) => preferences.issueSavedViews}
+                    write={(issueSavedViews) => ({ issueSavedViews })}
+                    list="issue"
+                    suggestedName={involvement === "assigned" ? gt`Issues Assigned to Me` : ""}
+                    matches={issueViewMatches}
+                    scope={{
+                      query: tab.searchMode === "resting" ? "" : tab.query,
+                      state,
+                      involvement,
+                      sort,
+                      labels,
+                      assignee,
+                      projectId: project?.projectId,
+                      projectEnvironmentId: project?.environmentId,
+                    }}
+                    onApply={(view) => {
+                      setState(view.state);
+                      setInvolvement(view.involvement);
+                      setProject(
+                        view.projectId !== undefined && view.projectEnvironmentId !== undefined
+                          ? { environmentId: view.projectEnvironmentId, projectId: view.projectId }
+                          : null,
+                      );
+                      setSort(view.sort);
+                      setFilters({ labels: view.labels, assignee: view.assignee });
+                      const viewQuery = view.query.trim();
+                      workspace.dispatch(
+                        viewQuery
+                          ? { type: "search", tab: "issues" }
+                          : { type: "cancel", tab: "issues", scrollToTop: true },
+                      );
+                      workspace.dispatch({ type: "query", tab: "issues", query: viewQuery });
+                      scrollToTop();
+                    }}
+                  />
+                  <ListFilterMenu
+                    label={messages(STATES[state])}
+                    active={state !== "open"}
+                    accessibilityLabel={gt`Filter by state`}
+                    actions={choices(STATES, state, messages)}
+                    onSelect={(id) => {
+                      setState(id as IssueListState);
+                      scrollToTop();
+                    }}
+                  />
+                  <ListFilterMenu
+                    label={messages(INVOLVEMENT[involvement])}
+                    active={involvement !== "all"}
+                    accessibilityLabel={gt`Filter by involvement`}
+                    actions={choices(INVOLVEMENT, involvement, messages)}
+                    onSelect={(id) => {
+                      setInvolvement(id as IssueInvolvement);
+                      scrollToTop();
+                    }}
+                  />
+                  <ListFilterMenu
+                    label={selectedProject?.title ?? gt({ context: "filter menu" })`Project`}
+                    active={project !== null}
+                    accessibilityLabel={gt`Filter by project`}
+                    actions={projectMenuActions()}
+                    onSelect={(id) => {
+                      selectProjectChoice(id);
+                      scrollToTop();
+                    }}
+                  />
+                  <Chip
+                    label={
+                      labels.length === 0
+                        ? gt`Labels`
+                        : labels.length === 1
+                          ? labels[0]!
+                          : gt`Labels ${{ count: labels.length }}`
+                    }
+                    selected={labels.length > 0}
+                    trailingIcon="chevron.down"
+                    glass
+                    colorScheme={themeAppearance}
+                    accessibilityLabel={gt`Filter by label`}
+                    onPress={() =>
+                      navigation.navigate("IssueFilterSearch", {
+                        kind: "labels",
+                        scopes: filterScopes,
+                      })
+                    }
+                  />
+                  <Chip
+                    label={assignee === null ? gt`Assignee` : (assignee.name ?? assignee.login)}
+                    selected={assignee !== null}
+                    trailingIcon="chevron.down"
+                    glass
+                    colorScheme={themeAppearance}
+                    accessibilityLabel={gt`Filter by assignee`}
+                    onPress={() =>
+                      navigation.navigate("IssueFilterSearch", {
+                        kind: "assignee",
+                        scopes: filterScopes,
+                      })
+                    }
+                  />
+                  <ListFilterMenu
+                    label={messages(SORTS[sort])}
+                    active={sort !== "updated"}
+                    accessibilityLabel={gt`Sort issues`}
+                    actions={choices(SORTS, sort, messages)}
+                    onSelect={(id) => {
+                      setSort(id as IssueListSort);
+                      scrollToTop();
+                    }}
+                  />
+                </>
+              )}
             </ScrollView>
+            {view?.project ? (
+              <NewKanbanCard
+                key={view.project.scope}
+                project={view.project}
+                columnId={view.activeColumn?.id}
+              />
+            ) : null}
             {notices.map((notice) => (
               <Text key={notice} selectable className="px-4 py-1.5 text-sm text-foreground-muted">
                 {notice}

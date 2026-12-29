@@ -189,6 +189,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Comment on", "Commenting on", "Commented on", "an issue"],
     "comment-issue",
   ),
+  update_kanban_card: tool(["Update", "Updating", "Updated", "a Kanban card"], "set-issue-state"),
   set_issue_state: tool(["Change", "Changing", "Changed", "an issue's state"], "set-issue-state"),
   link_issue: tool(["Link", "Linking", "Linked", "an issue"], "link-issue"),
   unlink_issue: tool(["Unlink", "Unlinking", "Unlinked", "an issue"], "unlink-issue"),

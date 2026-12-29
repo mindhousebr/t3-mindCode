@@ -5,12 +5,15 @@ import type {
   IssueTrackerKind,
   IssueTrackerSummary,
 } from "@t3tools/contracts/issue";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   applyIssueContinuations,
   continueIssuePage,
   groupIssues,
+  kanbanBoards,
+  kanbanDestination,
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
@@ -49,6 +52,46 @@ function answer(overrides: Partial<IssueListResult>): IssueListResult {
 function hold(first: IssueListResult) {
   return holdIssuePages([[environmentId, first]], new Map()).get(environmentId)!;
 }
+
+describe("Mind Kanban", () => {
+  const tracker = "kanban" as IssueTrackerKind;
+  const card = (key: string, name: string, position?: number) => ({
+    ...entry({
+      key,
+      tracker,
+      state: { name, category: name === "Concluído" ? "closed" : "open" },
+      ...(position !== undefined ? { boardCard: { columnId: name, position } } : {}),
+    }),
+    environmentId,
+  });
+  it("keeps the workflow order on older servers even when testing changed most recently", () => {
+    const cards = [card("1", "Em teste"), card("2", "Concluído"), card("3", "A fazer")];
+    const { projects, current } = kanbanBoards(new Map(), cards, "acme/api", mSource);
+    expect(current.columns.map((c) => c.name)).toEqual(["A fazer", "Em teste", "Concluído"]);
+    expect(kanbanDestination(projects[0]!, cards[2]!, "Em teste", false)).toEqual({
+      state: "Em teste",
+    });
+  });
+  it("moves within a filtered column using original board positions and keeps the project boundary", () => {
+    const first = card("1", "A fazer", 0),
+      last = card("2", "A fazer", 7);
+    const other = { ...last, scope: "other", url: "https://example.org/2" };
+    const { projects } = kanbanBoards(new Map(), [last, other, first], "acme/api", mSource);
+    const board = projects.find((p) => p.scope === "acme/api")!;
+    expect(board.columns[0]?.cards).toEqual([first, last]);
+    expect(kanbanDestination(board, first, "todo", true, last, true)).toMatchObject({
+      position: 7,
+    });
+    expect(kanbanDestination(board, first, "todo", true, last, false)).toMatchObject({
+      position: 6,
+    });
+    expect(kanbanDestination(board, last, "todo", true, first, false)).toMatchObject({
+      position: 0,
+    });
+    expect(kanbanDestination(board, first, "todo", true, other)).toBeNull();
+    expect(kanbanDestination(board, other, "todo", true, first)).toBeNull();
+  });
+});
 
 describe("continueIssuePage", () => {
   const failure = { projectId: api, projectTitle: "api", message: "rate limited" };

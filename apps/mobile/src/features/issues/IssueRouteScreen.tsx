@@ -584,8 +584,10 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
     access?.comment === true
       ? run("comment", () => postComment({ ...target, input: { ...target.input, body, audience } }))
       : Promise.resolve(false);
-  const moveTo = (state: string) =>
-    void run("state", () => setState({ ...target, input: { ...target.input, state } }));
+  const moveTo = (state: string, placement?: { columnId: string; position: number }) =>
+    void run("state", () =>
+      setState({ ...target, input: { ...target.input, state, ...placement } }),
+    );
 
   const showComposer = detail?.capabilities.comment === true;
   const commentBlocked =
@@ -617,6 +619,17 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
               title: gt`Issue actions`,
               icon: "ellipsis",
               items: [
+                ...(access?.cardMoves ?? []).map(({ title, placement }) => ({
+                  id: "move-" + placement.position,
+                  title,
+                  icon:
+                    placement.position < (detail?.kanban?.placement?.position ?? 0)
+                      ? ("arrow.up" as const)
+                      : ("arrow.down" as const),
+                  onPress: () => {
+                    if (detail) moveTo(detail.state.name, placement);
+                  },
+                })),
                 ...(access?.edit
                   ? [
                       {

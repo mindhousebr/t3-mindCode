@@ -259,7 +259,9 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
+import { SidebarContent, SidebarGroup, SidebarMenuButton, useSidebarMobile } from "./ui/sidebar";
+import { KANBAN_SEARCH } from "./issue/issuesSearch.logic";
+import { issueTrackerPresentation } from "./issue/issuePresentation";
 import {
   joinableGroups,
   openThreadGroupDialog,
@@ -1009,6 +1011,31 @@ function readRouteThreadKey(router: AnyRouter): string | null {
       : null;
   const ref = resolveActiveThreadRouteRef(target, draft);
   return ref === null ? null : scopedThreadKey(ref);
+}
+
+function SidebarKanbanButton() {
+  const router = useRouter();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const active = useMatches({
+    select: (matches) =>
+      matches.some(
+        (match) => match.routeId === "/_chat/issues" && match.search.issueView === "kanban",
+      ),
+  });
+  const { Icon, providerName } = issueTrackerPresentation("kanban");
+  return (
+    <SidebarMenuButton
+      isActive={active}
+      aria-current={active ? "page" : undefined}
+      onClick={() => {
+        if (isMobile) setOpenMobile(false);
+        if (!active) void router.navigate({ to: "/issues", search: KANBAN_SEARCH });
+      }}
+    >
+      <Icon aria-hidden />
+      <span>{providerName}</span>
+    </SidebarMenuButton>
+  );
 }
 
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
@@ -3814,6 +3841,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
+            <SidebarKanbanButton />
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               projectScope={

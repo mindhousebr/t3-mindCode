@@ -60,6 +60,7 @@ export function useIssueAccess(params: IssueParams, detail: IssueDetail | null |
   const access = issueWriteAccess(detail, connected && canWrite, messages);
   return {
     ...access,
+    edit: access.edit || access.kanbanEdit,
     blocked: connected
       ? canWrite
         ? access.blocked

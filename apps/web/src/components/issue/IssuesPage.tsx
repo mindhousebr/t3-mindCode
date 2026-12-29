@@ -2,6 +2,9 @@ import { useAtom, useAtomValue } from "@effect/atom-react";
 import {
   applyIssueContinuations,
   groupIssues,
+  MIND_KANBAN_NAME,
+  kanbanListInput,
+  kanbanPages,
   holdIssuePages,
   issueCursorsForHost,
   issueMoreFailureForHost,
@@ -26,6 +29,7 @@ import type {
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowDownUpIcon,
+  ArrowLeftIcon,
   AtSignIcon,
   CalendarArrowDownIcon,
   CircleCheckIcon,
@@ -50,6 +54,7 @@ import {
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
+import { KanbanView } from "./KanbanView";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
   issuePanelReference,
@@ -127,6 +132,8 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 
 export interface IssuesSearch extends IssueListPreferences {
+  readonly issueView?: "kanban" | undefined;
+  readonly board?: string | undefined;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   /** Part of the panel tab's identity, so a link reopens the tab a row press opened. */
@@ -220,6 +227,7 @@ export function IssuesPage() {
   const resolve = useMessages();
   const navigate = useNavigate({ from: "/issues" });
   const search = useSearch({ from: "/_chat/issues" });
+  const kanban = search.issueView === "kanban";
   const { environments } = useEnvironments();
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
@@ -235,19 +243,21 @@ export function IssuesPage() {
     ),
     environmentLabels,
   );
-  const hiddenProjects = issueProjectKeys(search.hideProjects);
+  const hiddenProjects = issueProjectKeys(kanban ? undefined : search.hideProjects);
 
   const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
-  const listInput: IssueListInput = {
-    state: search.status,
-    involvement: search.who,
-    limit: PAGE_SIZE,
-    ...(search.host ? { host: search.host } : {}),
-    ...(debouncedQuery ? { query: debouncedQuery } : {}),
-    ...(search.label?.length ? { labels: search.label } : {}),
-    ...(search.assignee ? { assignee: search.assignee } : {}),
-    ...(search.order ? { sort: search.order } : {}),
-  };
+  const listInput: IssueListInput = kanban
+    ? kanbanListInput(debouncedQuery)
+    : {
+        state: search.status,
+        involvement: search.who,
+        limit: PAGE_SIZE,
+        ...(search.host ? { host: search.host } : {}),
+        ...(debouncedQuery ? { query: debouncedQuery } : {}),
+        ...(search.label?.length ? { labels: search.label } : {}),
+        ...(search.assignee ? { assignee: search.assignee } : {}),
+        ...(search.order ? { sort: search.order } : {}),
+      };
   const everyProjectHidden =
     filterProjects.length > 0 &&
     filterProjects.every((project) => hiddenProjects.has(pullRequestProjectKey(project)));
@@ -256,7 +266,7 @@ export function IssuesPage() {
     : issueListTargets(
         capableEnvironments.map((e) => e.environmentId),
         filterProjects,
-        search.hideProjects,
+        kanban ? undefined : search.hideProjects,
         listInput,
       );
   const connections = useAtomValue(environmentSummaries.environmentsAtom);
@@ -350,8 +360,9 @@ export function IssuesPage() {
   // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
   const chosenHost = search.host?.toLowerCase();
   // A server older than `excludeProjectIds` still answers for hidden projects.
-  const shown =
-    chosenHost || hiddenProjects.size > 0
+  const shown = kanban
+    ? kanbanPages(held)
+    : chosenHost || hiddenProjects.size > 0
       ? new Map(
           [...held].map(([environmentId, page]) => [
             environmentId,
@@ -405,6 +416,7 @@ export function IssuesPage() {
   ) => {
     const merged = { ...search, ...patch };
     const next: IssuesSearch = {
+      ...(kanban ? { issueView: "kanban", board: merged.board } : {}),
       who: merged.who ?? search.who,
       status: merged.status ?? search.status,
       ...(merged.hideProjects?.length ? { hideProjects: merged.hideProjects } : {}),
@@ -422,7 +434,7 @@ export function IssuesPage() {
       ...(merged.scope ? { scope: merged.scope } : {}),
       ...(merged.key ? { key: merged.key } : {}),
     };
-    writeIssueListPreferences(issueListPreferences(next));
+    if (!kanban) writeIssueListPreferences(issueListPreferences(next));
     void navigate({ search: next, ...options });
   };
   // Typing must not add a history entry per character.
@@ -437,7 +449,7 @@ export function IssuesPage() {
   } as const;
 
   // One shared panel for the page, with a fixed sentinel ref, as the pull-request page does.
-  const rightPanelRef = capableEnvironments.length === 0 ? null : ISSUES_PANEL_REF;
+  const rightPanelRef = kanban || capableEnvironments.length === 0 ? null : ISSUES_PANEL_REF;
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
   );
@@ -505,8 +517,7 @@ export function IssuesPage() {
     ),
   );
   const selectEntry = (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
-    if (rightPanelRef === null) return;
-    useRightPanelStore.getState().openIssue(rightPanelRef, entry);
+    if (rightPanelRef !== null) useRightPanelStore.getState().openIssue(rightPanelRef, entry);
     updateSearch({
       selectedEnvironmentId: entry.environmentId,
       selectedProjectId: entry.projectId,
@@ -613,12 +624,10 @@ export function IssuesPage() {
     return () => document.removeEventListener("keydown", onRightPanelKeyDown);
   }, []);
 
-  // Every writable scope the workspace has, for the composer.
-
   const showTracker = groups.length > 1;
   const noneAnswered = list.answers.length === 0;
 
-  const listBody: ReactNode = !issuesSupported ? (
+  const listBody: ReactNode = kanban ? null : !issuesSupported ? (
     <PullRequestsUnavailableState
       icon={<IssueGlyph.issue />}
       title={gt`Issues unavailable`}
@@ -774,6 +783,25 @@ export function IssuesPage() {
     </div>
   );
 
+  const card =
+    kanban &&
+    search.tracker === "kanban" &&
+    search.selectedEnvironmentId &&
+    search.selectedProjectId &&
+    search.key &&
+    search.scope
+      ? {
+          environmentId: search.selectedEnvironmentId,
+          reference: issuePanelReference({
+            tracker: search.tracker as IssueTrackerKind,
+            projectId: search.selectedProjectId,
+            scope: search.scope,
+            host: search.selectedHost,
+            key: search.key,
+          }),
+        }
+      : null;
+
   return (
     <SidebarInset
       {...workspaceAreaProps("issues", 1)}
@@ -786,10 +814,10 @@ export function IssuesPage() {
             reserveNativeControls={!rightPanelState.isOpen}
             className="relative bg-background"
           >
-            <WorkspaceBreadcrumb ariaLabel={gt`Issues breadcrumb`}>
+            <WorkspaceBreadcrumb ariaLabel={kanban ? MIND_KANBAN_NAME : gt`Issues breadcrumb`}>
               <WorkspaceBreadcrumbItem current>
                 <h1 className="truncate">
-                  <T context="page title, list of issues">Issues</T>
+                  {kanban ? MIND_KANBAN_NAME : <T context="page title, list of issues">Issues</T>}
                 </h1>
               </WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
@@ -818,87 +846,129 @@ export function IssuesPage() {
             </div>
           </WorkspacePageHeader>
 
-          <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
-            <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
-                  <PullRequestSearchInput
-                    value={search.q ?? ""}
-                    label={gt`Search issues`}
-                    placeholder={gt`Search issues`}
-                    busy={
-                      (search.q ?? "") !== debouncedQuery ||
-                      (debouncedQuery.length > 0 && list.isPending)
-                    }
-                    onChange={updateQuery}
-                    onSubmit={updateQuery}
-                  />
-                </div>
-                <PullRequestCompactFilterMenu
-                  label={gt`Sort issues`}
-                  triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-                  triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
-                  outlined
-                  value={search.order ?? "updated"}
-                  options={resolveFilterOptions(SORT_OPTIONS, resolve)}
-                  onChange={(order) =>
-                    updateSearch({ order: order === "created" ? "created" : undefined })
-                  }
+          {kanban ? (
+            <div className="flex min-h-0 flex-1 flex-col bg-background text-foreground">
+              <div className={card ? "hidden" : "contents"}>
+                <KanbanView
+                  held={shown}
+                  group={groups[0]}
+                  board={search.board}
+                  onBoard={(board) => updateSearch({ board: board || undefined })}
+                  query={search.q ?? ""}
+                  onQuery={updateQuery}
+                  busy={list.isPending || (search.q ?? "") !== debouncedQuery}
+                  onRefresh={list.refresh}
+                  error={list.error}
+                  loadingMore={loadingMore}
+                  onLoadMore={loadMore}
+                  selected={panelListEntry}
+                  onSelect={selectEntry}
+                  onIntent={prefetchEntry}
                 />
-                <IssueFiltersMenu
-                  state={search.status}
-                  stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
-                  onState={(status) => updateSearch({ status })}
-                  involvement={search.who}
-                  involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
-                  onInvolvement={(who) => updateSearch({ who })}
-                  scopes={filterScopes}
-                  labels={search.label ?? []}
-                  onLabels={(label) => updateSearch({ label })}
-                  assignee={search.assignee}
-                  onAssignee={(assignee) => updateSearch({ assignee })}
-                  projects={filterProjects}
-                  hiddenProjects={hiddenProjects}
-                  onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
-                />
-                <SavedViewsMenu
-                  kind={ISSUE_SAVED_VIEWS}
-                  preferences={search}
-                  onApply={(view) =>
-                    // Explicit clears replace the old list scope; the selected issue stays open.
-                    updateSearch({
-                      who: view.who,
-                      status: view.status,
-                      hideProjects: view.hideProjects,
-                      host: view.host,
-                      q: view.q,
-                      label: view.label,
-                      assignee: view.assignee,
-                      order: view.order,
-                    })
-                  }
-                />
-                {hostOptions.length > 1 ? (
-                  <FilterMenu
-                    label={gt`Filter by tracker`}
-                    value={search.host ?? ""}
-                    options={hostOptions}
-                    onChange={(host) => updateSearch({ host: host || undefined })}
-                  />
-                ) : null}
-                <Button
-                  size="icon"
-                  variant="outline"
-                  aria-label={gt`Refresh issues`}
-                  onClick={list.refresh}
-                  disabled={list.isPending}
-                >
-                  <RefreshIcon size="md" refreshing={list.isPending} />
-                </Button>
               </div>
-              {listBody}
-            </WorkspacePageContainer>
-          </div>
+              {card ? (
+                <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+                  <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-5 py-4 @3xl/issue-list:px-8">
+                    <div>
+                      <Button
+                        size="sm"
+                        variant="ghost-muted"
+                        onClick={() => updateSearch(clearedSelection, { replace: true })}
+                      >
+                        <ArrowLeftIcon />
+                        <T>Back to board</T>
+                      </Button>
+                    </div>
+                    <PullRequestMarkdownPanelContext value={ISSUES_PANEL_REF}>
+                      <IssueDetailPanel key={JSON.stringify(card)} {...card} kanbanPage />
+                    </PullRequestMarkdownPanelContext>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="topbar-scroll-fade scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
+              <WorkspacePageContainer width="expanded" className="min-h-full gap-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 basis-full @lg/issue-list:min-w-48 @lg/issue-list:basis-0 @lg/issue-list:flex-1">
+                    <PullRequestSearchInput
+                      value={search.q ?? ""}
+                      label={gt`Search issues`}
+                      placeholder={gt`Search issues`}
+                      busy={
+                        (search.q ?? "") !== debouncedQuery ||
+                        (debouncedQuery.length > 0 && list.isPending)
+                      }
+                      onChange={updateQuery}
+                      onSubmit={updateQuery}
+                    />
+                  </div>
+                  <PullRequestCompactFilterMenu
+                    label={gt`Sort issues`}
+                    triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
+                    triggerLabel={gt({ context: "verb, button that sorts a list" })`Sort`}
+                    outlined
+                    value={search.order ?? "updated"}
+                    options={resolveFilterOptions(SORT_OPTIONS, resolve)}
+                    onChange={(order) =>
+                      updateSearch({ order: order === "created" ? "created" : undefined })
+                    }
+                  />
+                  <IssueFiltersMenu
+                    state={search.status}
+                    stateOptions={resolveFilterOptions(STATE_TABS, resolve)}
+                    onState={(status) => updateSearch({ status })}
+                    involvement={search.who}
+                    involvementOptions={resolveFilterOptions(INVOLVEMENT_TABS, resolve)}
+                    onInvolvement={(who) => updateSearch({ who })}
+                    scopes={filterScopes}
+                    labels={search.label ?? []}
+                    onLabels={(label) => updateSearch({ label })}
+                    assignee={search.assignee}
+                    onAssignee={(assignee) => updateSearch({ assignee })}
+                    projects={filterProjects}
+                    hiddenProjects={hiddenProjects}
+                    onHiddenProjects={(hideProjects) => updateSearch({ hideProjects })}
+                  />
+                  <SavedViewsMenu
+                    kind={ISSUE_SAVED_VIEWS}
+                    preferences={search}
+                    onApply={(view) =>
+                      // Explicit clears replace the old list scope; the selected issue stays open.
+                      updateSearch({
+                        who: view.who,
+                        status: view.status,
+                        hideProjects: view.hideProjects,
+                        host: view.host,
+                        q: view.q,
+                        label: view.label,
+                        assignee: view.assignee,
+                        order: view.order,
+                      })
+                    }
+                  />
+                  {hostOptions.length > 1 ? (
+                    <FilterMenu
+                      label={gt`Filter by tracker`}
+                      value={search.host ?? ""}
+                      options={hostOptions}
+                      onChange={(host) => updateSearch({ host: host || undefined })}
+                    />
+                  ) : null}
+                  <Button
+                    size="icon"
+                    variant="outline"
+                    aria-label={gt`Refresh issues`}
+                    onClick={list.refresh}
+                    disabled={list.isPending}
+                  >
+                    <RefreshIcon size="md" refreshing={list.isPending} />
+                  </Button>
+                </div>
+                {listBody}
+              </WorkspacePageContainer>
+            </div>
+          )}
         </div>
 
         {presence.present &&

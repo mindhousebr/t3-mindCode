@@ -18,6 +18,7 @@ import {
   issueTrackerBindingScopes,
   type IssueTrackerAccountId,
   type IssueCandidates,
+  type IssueBoard,
   type IssueCandidatesInput,
   type IssueCommentInput,
   type IssueCommentsPage,
@@ -517,6 +518,7 @@ const make = Effect.gen(function* () {
     const viewers = new Map<string, string>();
     const trackers = new Map<string, IssueTrackerSummary>();
     const slices: ListSlice<IssueListEntry>[] = [];
+    const boards = new Map<SupportedProject, IssueBoard>();
     const errors: IssueListProjectError[] = [];
     const nextCursors: Record<string, string> = {};
 
@@ -620,6 +622,7 @@ const make = Effect.gen(function* () {
             return;
           }
           usable.add(project.host);
+          if (page.success.board) boards.set(project, page.success.board);
           slices.push({
             key,
             from,
@@ -680,6 +683,7 @@ const make = Effect.gen(function* () {
         tracker: project.tracker,
         host: project.host,
         scope: project.scope,
+        ...(boards.has(project) ? { board: boards.get(project) } : {}),
       })),
       ...(merged.ended.length === 0
         ? {}
@@ -821,6 +825,7 @@ const make = Effect.gen(function* () {
                 cwd: project.project.workspaceRoot,
                 host: project.host,
                 scope: project.scope,
+                ...(input.columnId ? { columnId: input.columnId } : {}),
                 title: input.title,
                 body: input.body,
                 labels: input.labels,
@@ -864,7 +869,14 @@ const make = Effect.gen(function* () {
       Effect.flatMap((project) => {
         const { capabilities } = project.api;
         const wantsWords = input.title !== undefined || input.body !== undefined;
-        if (!wantsWords && input.labels === undefined && input.assignees === undefined) {
+        if (input.kanban && project.tracker !== "kanban")
+          return Effect.fail(unsupported("update", "Kanban card fields"));
+        if (
+          !wantsWords &&
+          !Object.keys(input.kanban ?? {}).length &&
+          input.labels === undefined &&
+          input.assignees === undefined
+        ) {
           return Effect.fail(
             new IssueOperationError({ operation: "update", detail: "Nothing to change." }),
           );
@@ -882,6 +894,7 @@ const make = Effect.gen(function* () {
             host: project.host,
             scope: project.scope,
             key: input.key,
+            ...(input.kanban ? { kanban: input.kanban } : {}),
             title: input.title,
             body: input.body,
             labels: input.labels,
@@ -906,6 +919,8 @@ const make = Effect.gen(function* () {
             scope: project.scope,
             key: input.key,
             state: input.state,
+            ...(input.columnId ? { columnId: input.columnId } : {}),
+            ...(input.position !== undefined ? { position: input.position } : {}),
           })
           .pipe(
             Effect.mapError(toIssueError("setState")),

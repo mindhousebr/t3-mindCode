@@ -163,7 +163,7 @@ export function buildNewThreadInProjectItems(
   });
 }
 
-function ProjectLocationDescription(props: {
+export function ProjectLocationDescription(props: {
   readonly location: CommandPaletteProjectLocation | undefined;
   readonly workspaceRoot: string;
   readonly current?: boolean;

@@ -1,6 +1,9 @@
 import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   IssueCapabilities,
+  IssueCreateInput,
+  IssueSetStateInput,
+  KanbanCardFields,
   IssueCommentAudience,
   IssueListState,
   IssueOperationError,
@@ -164,6 +167,7 @@ export type ListIssuesResult = typeof ListIssuesResult.Type;
 
 export const ReadIssueResult = Schema.Struct({
   ...IssueIdentity,
+  kanbanFields: Schema.optional(KanbanCardFields),
   displayKey: Schema.String,
   title: Schema.String,
   state: IssueState,
@@ -290,6 +294,7 @@ const CreateIssueTool = Tool.make("create_issue", {
         description: "A bound team or repository, such as OPS. Defaults to the project's first.",
       }),
     ),
+    columnId: IssueCreateInput.fields.columnId,
     title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)),
     body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
     labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
@@ -328,10 +333,28 @@ const CommentOnIssueTool = Tool.make("comment_on_issue", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true);
 
+const UpdateKanbanCardTool = Tool.make("update_kanban_card", {
+  description:
+    "Change only the supplied fields of a Mind Kanban card. Each supplied checklist or subtask list replaces that entire list.",
+  parameters: Schema.Struct({ ...IssueTargetInput.fields, fields: KanbanCardFields }),
+  success: IssueWriteResult,
+  failure: IssueToolError,
+  dependencies,
+})
+  .annotate(Tool.Title, "Update Kanban card")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, true);
+
 const SetIssueStateTool = Tool.make("set_issue_state", {
   description: "Move an issue to one of its states. read_issue lists them under states.",
   parameters: Schema.Struct({
     ...IssueTargetInput.fields,
+    columnId: IssueSetStateInput.fields.columnId,
+    position: IssueSetStateInput.fields.position.annotate({
+      description: "Zero-based position within the destination column for a Mind Kanban card.",
+    }),
     state: TrimmedNonEmptyString.annotate({
       description: "A state name from read_issue's states.",
     }),
@@ -392,6 +415,7 @@ export const IssuesToolkit = Toolkit.make(
   CreateIssueTool,
   CommentOnIssueTool,
   SetIssueStateTool,
+  UpdateKanbanCardTool,
   LinkIssueTool,
   UnlinkIssueTool,
   ListThreadIssuesTool,

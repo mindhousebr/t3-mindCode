@@ -13,7 +13,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import { IssueTrackerKind, MIND_KANBAN_HOST } from "@t3tools/contracts/issue";
 import {
   IssueTrackerError,
   type IssueTrackerCredential,
@@ -21,7 +21,7 @@ import {
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 export const KIND = IssueTrackerKind.make("kanban");
-export const HOST = "task.mindhouse.com.br";
+export const HOST = MIND_KANBAN_HOST;
 export const ORIGIN = `https://${HOST}`;
 const REQUEST_TIMEOUT = "30 seconds";
 const WRITE_ATTEMPTS = 3;
@@ -68,6 +68,7 @@ const Card = Schema.Struct({
   subtasks: optional(
     Schema.Array(
       Schema.Struct({
+        id: Schema.optional(Schema.String),
         title: Schema.String,
         done: optional(Schema.Boolean),
         due: optional(Schema.String),
@@ -76,7 +77,13 @@ const Card = Schema.Struct({
     ),
   ),
   checklist: optional(
-    Schema.Array(Schema.Struct({ text: Schema.String, done: optional(Schema.Boolean) })),
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.optional(Schema.String),
+        text: Schema.String,
+        done: optional(Schema.Boolean),
+      }),
+    ),
   ),
   comments: optional(Schema.Array(Comment)),
   files: optional(Schema.Array(Schema.Struct({ name: optional(Schema.String) }))),
@@ -103,6 +110,8 @@ const Board = Schema.Struct({
       Schema.Struct({
         cardId: optional(Schema.String),
         action: optional(Schema.String),
+        detail: optional(Schema.String),
+        actor: optional(Actor),
         at: optional(Schema.String),
       }),
     ),

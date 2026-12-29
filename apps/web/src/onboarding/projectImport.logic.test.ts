@@ -7,6 +7,7 @@ import {
   isNewOnboardingProject,
   partitionOnboardingProjects,
   resolveOnboardingProjectId,
+  selectSuggestedProjects,
 } from "./projectImport.logic";
 
 const now = Date.parse("2026-08-22T12:00:00.000Z");
@@ -139,5 +140,36 @@ describe("resolveOnboardingProjectId", () => {
     expect(isNewOnboardingProject(projects)(localEnvironmentId, candidate("/projects/repo"))).toBe(
       true,
     );
+  });
+});
+
+describe("selectSuggestedProjects", () => {
+  it("keeps the newest candidate per path and skips registered and non-Git folders", () => {
+    const environmentId = EnvironmentId.make("local");
+    const { git: _git, ...legacy } = candidate("/projects/legacy", { lastActiveAt: null });
+    const newest = candidate("c:/work/repo", { lastActiveAt: "2026-08-21T12:00:00.000Z" });
+    const older = candidate("/projects/older");
+    const archived = {
+      environmentId,
+      workspaceRoot: "C:\\Work\\Archived\\",
+      archivedAt: "2026-08-19T12:00:00.000Z",
+    };
+    const remote = { environmentId: EnvironmentId.make("remote"), workspaceRoot: older.path };
+
+    expect(
+      selectSuggestedProjects(
+        [
+          legacy,
+          candidate("C:\\Work\\Repo"),
+          candidate("c:/work/archived"),
+          candidate("/projects/already-added", { projectId: ProjectId.make("already-added") }),
+          candidate("/projects/no-git", { git: null }),
+          older,
+          newest,
+        ],
+        [archived, remote],
+        environmentId,
+      ),
+    ).toEqual([newest, older, legacy]);
   });
 });

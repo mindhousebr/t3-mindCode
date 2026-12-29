@@ -6,6 +6,10 @@ import * as Schema from "effect/Schema";
 import type * as Effect from "effect/Effect";
 import {
   type IssueState,
+  type IssueBoard,
+  type IssueDetail,
+  type KanbanCardFields,
+  type IssueListEntry,
   type IssueCandidates,
   type IssueCapabilities,
   type IssueComment,
@@ -77,12 +81,14 @@ export type TrackerIssueSummary = Omit<IssueSummary, "tracker" | "host" | "scope
 export type TrackerIssueLink = Pick<TrackerIssueSummary, "title" | "url" | "displayKey">;
 
 export interface TrackerIssuePage {
-  readonly items: ReadonlyArray<TrackerIssueSummary>;
+  readonly items: ReadonlyArray<TrackerIssueSummary & Pick<IssueListEntry, "boardCard">>;
+  readonly board?: IssueBoard;
   /** Where the next slice starts, or null once the tracker has nothing more. Opaque. */
   readonly nextCursor: string | null;
 }
 
 export interface TrackerIssueDetail extends TrackerIssueSummary {
+  readonly kanban?: IssueDetail["kanban"];
   readonly body: string;
   readonly viewer: string | null;
   readonly viewerPermissions: IssueViewerPermissions;
@@ -162,6 +168,7 @@ export interface IssueTrackerApi {
   /** Only called when `capabilities.create` is true. */
   readonly create?: (
     input: IssueScopeTarget & {
+      readonly columnId?: string | undefined;
       readonly title: string;
       readonly body: string;
       readonly labels: ReadonlyArray<string>;
@@ -183,6 +190,7 @@ export interface IssueTrackerApi {
    */
   readonly update?: (
     input: IssueTarget & {
+      readonly kanban?: KanbanCardFields | undefined;
       readonly title?: string | undefined;
       readonly body?: string | undefined;
       readonly labels?: ReadonlyArray<string> | undefined;
@@ -195,7 +203,11 @@ export interface IssueTrackerApi {
    * name comes from a client, so the tracker is what proves it.
    */
   readonly setState?: (
-    input: IssueTarget & { readonly state: string },
+    input: IssueTarget & {
+      readonly state: string;
+      readonly columnId?: string | undefined;
+      readonly position?: number | undefined;
+    },
   ) => Effect.Effect<void, IssueTrackerError>;
 
   /**

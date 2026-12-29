@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
+import { issueScopeLabel, issueEditField } from "@t3tools/client-runtime/issue-presentation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -35,7 +35,7 @@ export function IssueEditScreen() {
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const access = useIssueAccess(params, detail);
   const isTitle = params.field === "title";
-  const original = detail ? (isTitle ? detail.title : detail.body) : null;
+  const { original, patch, maxLength } = issueEditField(detail, isTitle);
   const [draft, setDraft] = useState<string | null>(null);
   const value = draft ?? original ?? "";
   const [busy, setBusy] = useState(false);
@@ -43,7 +43,7 @@ export function IssueEditScreen() {
   const inFlight = useRef(false);
   const allowed = access?.edit === true;
   const unchanged = draft === null || draft === original;
-  const invalid = isTitle && value.trim().length === 0;
+  const invalid = value.length > maxLength || (isTitle && value.trim().length === 0);
   const canSave = allowed && !unchanged && !invalid && original !== null && !busy;
 
   const save = async () => {
@@ -58,7 +58,7 @@ export function IssueEditScreen() {
         issues.update,
         {
           ...target,
-          input: { ...target.input, ...(isTitle ? { title: value.trim() } : { body: value }) },
+          input: { ...target.input, ...patch(value) },
         },
         { reportFailure: false },
       ),

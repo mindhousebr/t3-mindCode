@@ -1,5 +1,8 @@
 import type { EnvironmentIssueEntry } from "@t3tools/client-runtime/issue-list";
-import { issueDisplayKey } from "@t3tools/client-runtime/issue-presentation";
+import {
+  issueDisplayKey,
+  kanbanCardPresentation,
+} from "@t3tools/client-runtime/issue-presentation";
 import { useGT, plural, part } from "gt-react-native";
 import { memo } from "react";
 import { Pressable, View } from "react-native";
@@ -19,6 +22,7 @@ import { issueStatus } from "./issuePresentation";
 
 export const IssueListRow = memo(function IssueListRow(props: {
   readonly item: EnvironmentIssueEntry;
+  readonly kanban?: boolean;
   readonly onSelect: (item: EnvironmentIssueEntry) => void;
   readonly selected: boolean;
   readonly sidebar: boolean;
@@ -36,6 +40,41 @@ export const IssueListRow = memo(function IssueListRow(props: {
       ? "text-drawer-foreground-muted"
       : "text-foreground-muted";
   const status = issueStatus(item.state);
+  if (props.kanban) {
+    const card = kanbanCardPresentation(item);
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected: props.selected }}
+        onPress={() => props.onSelect(item)}
+        className={cn(
+          "mx-3 my-1 gap-2 rounded-xl border border-border-subtle p-3",
+          props.selected ? "bg-thread-selected" : "bg-grouped-card active:bg-row-hover",
+        )}
+      >
+        <View className="flex-row items-center gap-2">
+          <View className="size-8 items-center justify-center rounded-lg bg-row-hover">
+            <Text className={cn("text-xs font-semibold", foreground)}>{card.initials}</Text>
+          </View>
+          <View className="flex-1">
+            <Text className={cn("font-semibold", foreground)} numberOfLines={1}>
+              {card.name}
+            </Text>
+            <Text className={cn("text-xs", muted)} numberOfLines={1}>
+              {card.code} · {item.state.name}
+            </Text>
+          </View>
+        </View>
+        <Text numberOfLines={2} className={cn("text-sm font-semibold", foreground)}>
+          {card.title}
+        </Text>
+        <View className="flex-row items-center gap-1 border-t border-border-subtle pt-2">
+          <SymbolView name="bubble.left" size={14} tintColorClassName={status.tint} />
+          <Text className={cn("text-xs", muted)}>{item.commentCount}</Text>
+        </View>
+      </Pressable>
+    );
+  }
   return (
     <View style={props.sidebar ? THREAD_LIST_SIDEBAR_ROW_CONTAINER_STYLE : undefined}>
       <Pressable

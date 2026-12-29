@@ -262,6 +262,7 @@ import {
   buildNewThreadInProjectItems,
   NEW_THREAD_NO_PROJECT_VALUE,
   buildProjectSearchItems,
+  ProjectLocationDescription,
 } from "./CommandPaletteProjectItems";
 import {
   CommandPaletteSubmitButton,
@@ -308,14 +309,21 @@ import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { readPullRequestListPreferences } from "~/components/pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "~/components/issue/issueListPreferences";
+import { KANBAN_SEARCH } from "~/components/issue/issuesSearch.logic";
+import { KanbanIcon } from "~/components/Icons";
+import { MIND_KANBAN_NAME } from "@t3tools/client-runtime/issue-list";
 import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { selectSuggestedProjects } from "../onboarding/projectImport.logic";
+import { useProjectScans } from "../onboarding/useProjectScans";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
+const NEW_THREAD_PROJECT_ROWS_GROUP = "new-thread-project-rows";
+const SUGGESTED_PROJECTS_GROUP = "suggested-projects";
 const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
@@ -830,6 +838,32 @@ function OpenCommandPaletteDialog(props: {
     addProjectEnvironmentOptions
       .filter((option) => option.isConnected)
       .toSorted(compareAddProjectEnvironmentBaseOrder)[0]?.environmentId ?? null;
+  const addProjectEntry = resolveAddProjectEntry(
+    addProjectEnvironmentOptions,
+    defaultAddProjectEnvironmentId,
+  );
+  const currentViewGroup = currentView?.groups[0]?.value;
+  const isNewThreadInView = currentViewGroup === NEW_THREAD_IN_GROUP;
+  const sourceSelectionEnvironmentId =
+    addProjectEnvironmentId !== null && currentViewGroup === `sources:${addProjectEnvironmentId}`
+      ? addProjectEnvironmentId
+      : null;
+  const suggestionEnvironmentId = isNewThreadInView
+    ? defaultAddProjectEnvironmentId
+    : currentViewGroup === ADD_PROJECT_ENTRY_GROUP && addProjectEntry.kind === "choose-source"
+      ? addProjectEntry.environmentId
+      : sourceSelectionEnvironmentId;
+  const canAddSuggestedProject = useEnvironmentScope(
+    suggestionEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const [projectScan] = useProjectScans(
+    suggestionEnvironmentId !== null &&
+      connectedEnvironmentIds.has(suggestionEnvironmentId) &&
+      canAddSuggestedProject
+      ? [suggestionEnvironmentId]
+      : [],
+  );
   const wslAddProjectEnvironmentOption =
     addProjectEnvironmentOptions
       .filter((option) => {
@@ -1107,12 +1141,14 @@ function OpenCommandPaletteDialog(props: {
     rowOrderKey("new-thread-in"),
     true,
   );
-  // Root search suggestions copy these numbers; the picker renumbers its shown rows below.
-  const projectJumpItems = new Map(
-    enumerateCommandPaletteItems(
-      openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
-    ).map((item) => [item.value, item] as const),
+  const noProjectItem = openingOrderThreadItems.find(
+    (item) => item.value === NEW_THREAD_NO_PROJECT_VALUE,
   );
+  // Root search suggestions copy these numbers; the picker renumbers its shown rows below.
+  const projectRows = enumerateCommandPaletteItems(
+    openingOrderThreadItems.filter((item) => item.value !== NEW_THREAD_NO_PROJECT_VALUE),
+  );
+  const projectJumpItems = new Map(projectRows.map((item) => [item.value, item] as const));
   const projectThreadItems = openingOrderThreadItems.map(
     (item) => projectJumpItems.get(item.value) ?? item,
   );
@@ -1468,10 +1504,6 @@ function OpenCommandPaletteDialog(props: {
     setOpen(false);
     void navigate({ to: "/settings/connections" });
   };
-  const addProjectEntry = resolveAddProjectEntry(
-    addProjectEnvironmentOptions,
-    defaultAddProjectEnvironmentId,
-  );
 
   const openAddProjectFlow = () => {
     switch (addProjectEntry.kind) {
@@ -1571,17 +1603,17 @@ function OpenCommandPaletteDialog(props: {
         },
       });
     }
-
-    actionItems.push({
-      kind: "submenu",
-      value: "action:new-thread-in",
-      searchTerms: ["new thread", "project", "pick", "choose", "select"],
-      title: gt`New thread in...`,
-      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
-      addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
-      groups: [{ value: NEW_THREAD_IN_GROUP, label: gt`Projects`, items: projectThreadItems }],
-    });
   }
+
+  actionItems.push({
+    kind: "submenu",
+    value: "action:new-thread-in",
+    searchTerms: ["new thread", "project", "pick", "choose", "select"],
+    title: gt`New thread in...`,
+    icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+    addonIcon: <SquarePenIcon className={ADDON_ICON_CLASS} />,
+    groups: [{ value: NEW_THREAD_IN_GROUP, label: "", items: projectThreadItems }],
+  });
 
   if (scratchTargetEnvironmentId !== null) {
     actionItems.push({
@@ -1917,19 +1949,19 @@ function OpenCommandPaletteDialog(props: {
     },
   });
 
-  if (newProjectEnvironmentOptions.length > 0) {
-    actionItems.push({
-      kind: "action",
-      value: "action:new-project",
-      searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
-      title: gt`New project`,
-      icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
-      keepOpen: true,
-      run: async () => {
-        openNewProjectFlow();
-      },
-    });
-  }
+  const newProjectAction: CommandPaletteActionItem = {
+    kind: "action",
+    value: "action:new-project",
+    searchTerms: ["new project", "create project", "empty", "repository", "repo", "git init"],
+    title: gt`New project`,
+    icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+    keepOpen: true,
+    run: async () => {
+      openNewProjectFlow();
+    },
+  };
+  const canStartNewProject = newProjectEnvironmentOptions.length > 0;
+  if (canStartNewProject) actionItems.push(newProjectAction);
 
   const addProjectAction: CommandPaletteActionItem = {
     kind: "action",
@@ -2040,6 +2072,16 @@ function OpenCommandPaletteDialog(props: {
       icon: <IssueGlyph.issue className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/issues", search: readIssueListPreferences() });
+      },
+    });
+    actionItems.push({
+      kind: "action",
+      value: "action:kanban",
+      searchTerms: ["kanban", "kambam", "board", "quadro", "cartões", "mind"],
+      title: MIND_KANBAN_NAME,
+      icon: <KanbanIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate({ to: "/issues", search: KANBAN_SEARCH });
       },
     });
   }
@@ -2202,34 +2244,85 @@ function OpenCommandPaletteDialog(props: {
   }
 
   const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
-  const sourceSelectionViewValue =
-    addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
+  const suggestedProjectGroups = ((): CommandPaletteGroup[] => {
+    if (!projectScan?.data) return [];
+    const { environmentId } = projectScan;
+    const candidates = selectSuggestedProjects(
+      projectScan.data.candidates,
+      projects,
+      environmentId,
+    );
+    if (candidates.length === 0) return [];
+
+    const environment = environments.find((candidate) => candidate.environmentId === environmentId);
+    const platform = getEnvironmentBrowsePlatform(
+      environment?.serverConfig?.environment.platform.os,
+    );
+    const location = projectEnvironmentLocationById.get(environmentId);
+    const visibleCandidates = deferredQuery.trim() === "" ? candidates.slice(0, 5) : candidates;
+    return [
+      {
+        value: SUGGESTED_PROJECTS_GROUP,
+        label: gt`Suggested projects`,
+        items: visibleCandidates.map((candidate): CommandPaletteActionItem => ({
+          kind: "action",
+          value: `${SUGGESTED_PROJECTS_GROUP}:${environmentId}:${candidate.path}`,
+          title: candidate.title,
+          searchTerms: [candidate.path],
+          description: (
+            <ProjectLocationDescription location={location} workspaceRoot={candidate.path} />
+          ),
+          descriptionBelow: true,
+          icon: <FolderGit2Icon className={ITEM_ICON_CLASS} />,
+          keepOpen: true,
+          run: () =>
+            handleAddProjectForEnvironment({
+              environmentId,
+              rawCwd: candidate.path,
+              platform,
+              currentProjectCwd: null,
+              pathSource: "picked",
+            }),
+        })),
+      },
+    ];
+  })();
   const activeGroups =
-    addProjectEnvironmentId !== null &&
-    currentView !== null &&
-    currentView.groups[0]?.value === sourceSelectionViewValue
+    sourceSelectionEnvironmentId !== null
       ? buildAddProjectSourceGroups(
-          addProjectEnvironmentId,
+          sourceSelectionEnvironmentId,
           buildPaletteRemoteSourceReadiness(sourceControlDiscovery.data, messages),
         )
-      : currentView?.groups[0]?.value === ADD_PROJECT_ENTRY_GROUP
+      : currentViewGroup === ADD_PROJECT_ENTRY_GROUP
         ? addProjectEntryGroups()
-        : currentView?.groups[0]?.value === "environments"
+        : currentViewGroup === "environments"
           ? addProjectEnvironmentGroups
-          : currentView?.groups[0]?.value === NEW_THREAD_IN_GROUP
+          : isNewThreadInView
             ? [
                 {
                   value: NEW_THREAD_IN_GROUP,
-                  label: gt`Projects`,
-                  // Every project archived and no "No project" home leaves only adding one.
-                  items: projectThreadItems.length > 0 ? projectThreadItems : [addProjectAction],
+                  label: "",
+                  items: [
+                    ...(noProjectItem ? [noProjectItem] : []),
+                    ...(canStartNewProject ? [newProjectAction] : []),
+                    addProjectAction,
+                  ],
                 },
+                ...(projectRows.length > 0
+                  ? [
+                      {
+                        value: NEW_THREAD_PROJECT_ROWS_GROUP,
+                        label: gt`Projects`,
+                        items: projectRows,
+                      },
+                    ]
+                  : []),
               ]
-            : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
+            : currentViewGroup?.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
               ? portForwardItem.groups
-              : currentView?.groups[0]?.value === "themes"
+              : currentViewGroup === "themes"
                 ? changeThemeItem.groups
-                : currentView?.groups[0]?.value === "appearance"
+                : currentViewGroup === "appearance"
                   ? changeAppearanceItem.groups
                   : (currentView?.groups ?? rootGroups);
 
@@ -2237,7 +2330,7 @@ function OpenCommandPaletteDialog(props: {
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
   const searchedGroups = filterCommandPaletteGroups(
     {
-      activeGroups,
+      activeGroups: [...activeGroups, ...suggestedProjectGroups],
       query: deferredQuery,
       isInSubmenu: currentView !== null,
       ...(deferredQuery.trim().length > 0
@@ -2280,21 +2373,22 @@ function OpenCommandPaletteDialog(props: {
     },
     messages,
   );
+  const matchingSuggestedProjectGroups = searchedGroups.filter(
+    (group) => group.value === SUGGESTED_PROJECTS_GROUP,
+  );
   // Jump shortcuts number the project rows as shown, so a pin cannot move a number to another row.
-  const filteredGroups = searchedGroups.map((group) => {
-    if (group.value !== NEW_THREAD_IN_GROUP) return group;
-    const jumpItems = new Map(
-      enumerateCommandPaletteItems(
-        group.items.filter(
-          (item): item is CommandPaletteActionItem =>
-            item.kind === "action" &&
-            item.value !== NEW_THREAD_NO_PROJECT_VALUE &&
-            item.value !== addProjectAction.value,
-        ),
-      ).map((item) => [item.value, item] as const),
+  const filteredGroups = searchedGroups
+    .filter((group) => group.value !== SUGGESTED_PROJECTS_GROUP)
+    .map((group) =>
+      group.value === NEW_THREAD_PROJECT_ROWS_GROUP
+        ? {
+            ...group,
+            items: enumerateCommandPaletteItems(
+              group.items.filter((item) => item.kind === "action"),
+            ),
+          }
+        : group,
     );
-    return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
-  });
 
   function captureProjectViewCurrent(): () => boolean {
     const palette = useCommandPaletteStore.getState();
@@ -3071,7 +3165,10 @@ function OpenCommandPaletteDialog(props: {
           },
         ];
 
-  let displayedGroups: CommandPaletteView["groups"] = filteredGroups;
+  let displayedGroups: CommandPaletteView["groups"] = [
+    ...filteredGroups,
+    ...matchingSuggestedProjectGroups,
+  ];
   if (newProjectFlow !== null) {
     displayedGroups = [
       ...(newProjectMachineGroup ? [newProjectMachineGroup] : []),
@@ -3083,7 +3180,10 @@ function OpenCommandPaletteDialog(props: {
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
   } else if (isBrowsing || workspaceFolder !== null) {
-    displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
+    displayedGroups = [
+      ...(isBrowsing && !relativePathNeedsActiveProject ? browseGroups : []),
+      ...matchingSuggestedProjectGroups,
+    ];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
@@ -3111,9 +3211,11 @@ function OpenCommandPaletteDialog(props: {
   });
   useImperativeHandle(props.submenuEscapeRef, () => handleSubmenuEscape, [handleSubmenuEscape]);
   // Subscribe only to what the input and footer show, so an ordinary move renders just its rows.
-  const hasHighlightedBrowseItem = useStore(
+  const hasHighlightedFolderItem = useStore(
     highlight,
-    ({ value }) => value?.startsWith("browse:") ?? false,
+    ({ value }) =>
+      value !== null &&
+      (value.startsWith("browse:") || value.startsWith(`${SUGGESTED_PROJECTS_GROUP}:`)),
   );
   const canWriteSourceControl = useEnvironmentScope(
     addProjectCloneFlow?.environmentId ?? null,
@@ -3138,7 +3240,7 @@ function OpenCommandPaletteDialog(props: {
     !isBrowsePending &&
     browseAccessError === null &&
     query.trim().length > 0 &&
-    !hasHighlightedBrowseItem &&
+    !hasHighlightedFolderItem &&
     (hasTrailingPathSeparator(query) ? !browseResult : exactBrowseEntry === null);
   const useMetaForMod = isMacPlatform(navigator.platform);
   const submitModifierLabel = useMetaForMod ? "\u2318" : "Ctrl";
@@ -3152,7 +3254,7 @@ function OpenCommandPaletteDialog(props: {
         : willCreateProjectPath
           ? gt`Create & Add`
           : gt`Add`;
-  const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
+  const addShortcutLabel = hasHighlightedFolderItem ? `${submitModifierLabel} Enter` : "Enter";
   const hasHighlightedNewProjectItem = useStore(
     highlight,
     ({ value }) => newProjectFlow !== null && value !== null,
@@ -3308,7 +3410,7 @@ function OpenCommandPaletteDialog(props: {
     const shouldSubmitBrowsePath =
       canSubmitBrowsePath &&
       event.key === "Enter" &&
-      (!hasHighlightedBrowseItem || isPrimaryModifierPressed(event));
+      (!hasHighlightedFolderItem || isPrimaryModifierPressed(event));
 
     if (shouldSubmitBrowsePath) {
       event.preventDefault();
@@ -3639,7 +3741,7 @@ function OpenCommandPaletteDialog(props: {
           : gt`Select`
       : addProjectCloneFlow?.step === "repository"
         ? (remoteProjectButtonLabel ?? gt`Continue`)
-        : !canSubmitBrowsePath || hasHighlightedBrowseItem
+        : !canSubmitBrowsePath || hasHighlightedFolderItem
           ? gt`Select`
           : undefined;
 
@@ -3680,7 +3782,7 @@ function OpenCommandPaletteDialog(props: {
               : isBrowsing
                 ? browseInputEndPaddingClass({
                     willCreateProjectPath,
-                    hasHighlightedBrowseItem,
+                    hasHighlightedBrowseItem: hasHighlightedFolderItem,
                   })
                 : undefined,
         placeholder: inputPlaceholder,

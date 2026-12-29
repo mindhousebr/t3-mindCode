@@ -131,6 +131,29 @@ export function isNewOnboardingProject(
   };
 }
 
+export function selectSuggestedProjects<T extends AgentSessionProjectCandidate>(
+  candidates: ReadonlyArray<T>,
+  projects: Parameters<typeof isNewOnboardingProject>[0],
+  environmentId: EnvironmentId,
+): T[] {
+  const isNew = isNewOnboardingProject(projects);
+  const newestFirst = candidates
+    .filter((candidate) => candidate.git !== null && isNew(environmentId, candidate))
+    .sort((left, right) => {
+      if (left.lastActiveAt === right.lastActiveAt) return 0;
+      if (left.lastActiveAt === null) return 1;
+      if (right.lastActiveAt === null) return -1;
+      return Date.parse(right.lastActiveAt) - Date.parse(left.lastActiveAt);
+    });
+  const seenPaths = new Set<string>();
+  return newestFirst.filter((candidate) => {
+    const path = normalizeProjectPathForComparison(candidate.path);
+    if (seenPaths.has(path)) return false;
+    seenPaths.add(path);
+    return true;
+  });
+}
+
 export function resolveOnboardingLandingProject<T>(
   selection: ReadonlyArray<string>,
   projectsWithImportedHistory: ReadonlyMap<string, T>,

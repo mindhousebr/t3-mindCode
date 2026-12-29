@@ -754,14 +754,14 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const [olderCommentsError, setOlderCommentsError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const moveTo = (state: string) => {
+  const moveTo = (state: string, placement?: { columnId: string; position: number }) => {
     if (busy !== null) return;
     setBusy("state");
     setMutationError(null);
     void runAtomCommand(
       appAtomRegistry,
       issues.setState,
-      { ...target, input: { ...target.input, state } },
+      { ...target, input: { ...target.input, state, ...placement } },
       { reportFailure: false },
     ).then((result) => {
       const failure = commandError(result);
@@ -910,6 +910,17 @@ function IssueRoute(props: { readonly params: IssueParams }) {
 
   const url = detail?.url ?? params.url;
   const menuItems: MenuItem[] = [
+    ...(access?.cardMoves ?? []).map(({ title, placement }) => ({
+      id: "move-" + placement.position,
+      title,
+      icon:
+        placement.position < (detail?.kanban?.placement?.position ?? 0)
+          ? ("arrow.up" as const)
+          : ("arrow.down" as const),
+      onPress: () => {
+        if (detail) moveTo(detail.state.name, placement);
+      },
+    })),
     ...(access?.edit
       ? [
           {

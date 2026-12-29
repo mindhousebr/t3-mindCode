@@ -30,6 +30,32 @@ export const IssueTrackerKind = TrimmedNonEmptyString.check(
 ).pipe(Schema.brand("IssueTrackerKind"));
 export type IssueTrackerKind = typeof IssueTrackerKind.Type;
 
+export const MIND_KANBAN_HOST = "task.mindhouse.com.br";
+
+/** The Kanban's own rules for a column with no explicit stage, matched on its whole name. */
+const STAGES: ReadonlyArray<readonly [string, RegExp]> = [
+  ["done", /^(?:concluid[oa]s?|finalizad[oa]s?|entregues?|done|closed|cancelad[oa]s?)$/u],
+  ["todo", /^(?:a fazer|afazer|pendentes?|backlog|to do|todo|abert[oa]s?)$/u],
+  [
+    "doing",
+    /^(?:em desenvolvimento|desenvolvimento|em andamento|em progresso|doing|in progress)$/u,
+  ],
+  [
+    "review",
+    /^(?:em testes?|em revisao|em validacao|em homologacao|qa|testes?|revisao|validacao|homologacao|review)$/u,
+  ],
+];
+
+export function kanbanStageByName(name: string) {
+  const normalized = name
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/\s+/gu, " ")
+    .trim();
+  return STAGES.find(([, pattern]) => pattern.test(normalized))?.[0] ?? "other";
+}
+
 /**
  * One saved account of a standalone tracker. A tracker's first account has none: it predates
  * accounts, and keeps its credential and bindings unchanged.
@@ -152,6 +178,14 @@ export const IssueListEntry = Schema.Struct({
   ...IssueSummary.fields,
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
+  boardCard: Schema.optional(
+    Schema.Struct({
+      columnId: TrimmedNonEmptyString,
+      position: NonNegativeInt,
+      priority: Schema.optional(Schema.String),
+      due: Schema.optional(Schema.String),
+    }),
+  ),
 });
 export type IssueListEntry = typeof IssueListEntry.Type;
 
@@ -263,8 +297,58 @@ export const IssueViewerPermissions = Schema.Struct({
 });
 export type IssueViewerPermissions = typeof IssueViewerPermissions.Type;
 
+const KanbanItemTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(240));
+export const KanbanCardFields = Schema.Struct({
+  title: Schema.optional(KanbanItemTitle),
+  description: Schema.optional(Schema.String.check(Schema.isMaxLength(30000))),
+  priority: Schema.optional(Schema.Literals(["low", "normal", "high", "urgent"])),
+  due: Schema.optional(
+    Schema.NullOr(Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u))),
+  ),
+  label: Schema.optional(
+    Schema.NullOr(Schema.Literals(["Frontend", "Backend", "Design", "Bug", "Infra", "Produto"])),
+  ),
+  subtasks: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.optional(TrimmedNonEmptyString),
+        title: KanbanItemTitle,
+        done: Schema.Boolean,
+        due: Schema.optional(Schema.NullOr(Schema.String)),
+        assigneeId: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+      }),
+    ).check(Schema.isMaxLength(50)),
+  ),
+  checklist: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.optional(TrimmedNonEmptyString),
+        text: KanbanItemTitle,
+        done: Schema.Boolean,
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
+});
+export type KanbanCardFields = typeof KanbanCardFields.Type;
+
 export const IssueDetail = Schema.Struct({
   ...IssueSummary.fields,
+  kanban: Schema.optional(
+    Schema.Struct({
+      fields: KanbanCardFields,
+      placement: Schema.optional(
+        Schema.Struct({
+          columnId: TrimmedNonEmptyString,
+          position: NonNegativeInt,
+          count: NonNegativeInt,
+        }),
+      ),
+      files: Schema.Array(Schema.String),
+      activity: Schema.Array(
+        Schema.Struct({ actor: Schema.String, detail: Schema.String, at: IsoDateTime }),
+      ),
+    }),
+  ),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
   /** False for an issue outside every project's scope, which is read-only through this server. */
@@ -371,6 +455,20 @@ export const IssueListProjectError = Schema.Struct({
 });
 export type IssueListProjectError = typeof IssueListProjectError.Type;
 
+/** The source order includes empty columns. Names alone need not identify a column. */
+export const IssueBoard = Schema.Struct({
+  name: TrimmedNonEmptyString,
+  columns: Schema.Array(
+    Schema.Struct({
+      id: TrimmedNonEmptyString,
+      name: TrimmedNonEmptyString,
+      stage: Schema.String,
+      count: NonNegativeInt,
+    }),
+  ),
+});
+export type IssueBoard = typeof IssueBoard.Type;
+
 export const IssueListResult = Schema.Struct({
   /** The signed-in account per host that involvement compared against. Empty for `all`. */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
@@ -384,7 +482,14 @@ export const IssueListResult = Schema.Struct({
    * Every scope the listing covers, matched or not, with one project that reads it. A Linear team
    * bound in settings is named nowhere else. Absent from servers that predate it.
    */
-  scopes: Schema.optional(Schema.Array(IssueScopeRef)),
+  scopes: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        ...IssueScopeRef.fields,
+        board: Schema.optional(IssueBoard),
+      }),
+    ),
+  ),
 });
 export type IssueListResult = typeof IssueListResult.Type;
 
@@ -396,6 +501,7 @@ const CommentBody = Schema.String.check(Schema.isNonEmpty()).check(Schema.isMaxL
 
 export const IssueCreateInput = Schema.Struct({
   ...IssueScopeRef.fields,
+  columnId: Schema.optional(TrimmedNonEmptyString),
   title: IssueTitle,
   /** May be empty: an issue with a title and nothing else is a legitimate one. */
   body: IssueBody,
@@ -426,6 +532,7 @@ export type IssueCommentInput = typeof IssueCommentInput.Type;
  */
 export const IssueUpdateInput = Schema.Struct({
   ...IssueRef.fields,
+  kanban: Schema.optional(KanbanCardFields),
   title: Schema.optional(IssueTitle),
   body: Schema.optional(IssueBody),
   labels: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(50))),
@@ -436,6 +543,8 @@ export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 /** Moves the issue to one of the states the tracker declared in `capabilities.states`. */
 export const IssueSetStateInput = Schema.Struct({
   ...IssueRef.fields,
+  columnId: Schema.optional(TrimmedNonEmptyString),
+  position: Schema.optional(NonNegativeInt),
   /** The name of one of the issue's `states`. */
   state: TrimmedNonEmptyString,
 });
