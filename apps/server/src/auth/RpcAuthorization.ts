@@ -43,6 +43,21 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import type { AuthenticatedSession } from "./EnvironmentAuth.ts";
+
+export function canControlPlanner(session: Pick<AuthenticatedSession, "subject" | "scopes">) {
+  return (
+    session.scopes.includes(AuthOrchestrationOperateScope) &&
+    [
+      "desktop-bootstrap",
+      "administrative-bootstrap",
+      "one-time-token",
+      "cloud-connect",
+      "reusable-dev-token",
+      "reusable-dev-token-child",
+    ].includes(session.subject)
+  );
+}
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 

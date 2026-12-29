@@ -2,6 +2,7 @@ import {
   PlanId,
   EventId,
   type NodeId,
+  type ProjectId,
   TurnItemId,
   type RunId,
   type ProviderTurnId,
@@ -119,6 +120,7 @@ export function makePlannerTurn(run: OrchestrationV2Run) {
 }
 
 export function proposalEvents(input: {
+  readonly projectId: ProjectId;
   readonly event: OrchestrationV2DomainEvent;
   readonly run: OrchestrationV2Run;
   readonly nodeId: NodeId;
@@ -156,6 +158,7 @@ export function proposalEvents(input: {
       runId,
       nodeId,
       kind: "proposed_plan",
+      projectId: input.projectId,
       status: "active",
       revision,
       markdown,

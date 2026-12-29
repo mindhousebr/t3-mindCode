@@ -43,6 +43,18 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("allows planner decisions only from interactive sessions with operate permission", () => {
+    const scopes = [AuthOrchestrationOperateScope];
+    for (const subject of ["one-time-token", "cloud-connect", "desktop-bootstrap"]) {
+      expect(RpcAuthorization.canControlPlanner({ subject, scopes })).toBe(true);
+      expect(
+        RpcAuthorization.canControlPlanner({ subject, scopes: [AuthOrchestrationReadScope] }),
+      ).toBe(false);
+    }
+    for (const subject of ["mcp-client", "guest", "scheduled-task", "cli"]) {
+      expect(RpcAuthorization.canControlPlanner({ subject, scopes })).toBe(false);
+    }
+  });
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });

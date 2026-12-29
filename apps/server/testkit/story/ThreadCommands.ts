@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PlannerApprove, PlannerRef } from "@t3tools/contracts/planner";
 import type {
   OrchestrationV2Command,
   OrchestrationV2LinkedSender,
@@ -202,6 +203,26 @@ export const Thread = {
         creationSource: "web",
       }),
   }),
+
+  approvePlan: (threadId: ThreadId, ref: PlannerRef): CommandBuilder => {
+    // Reusing a single click simulates replay after the client missed its receipt.
+    let click: PlannerApprove | undefined;
+    return {
+      _tag: "CommandBuilder",
+      label: "planner.approve",
+      threadId,
+      build: (ctx, tid) => {
+        click ??= {
+          type: "planner.approve",
+          commandId: ctx.nextCommandId("approve"),
+          messageId: ctx.nextMessageId("approve"),
+          threadId: tid,
+          ...ref,
+        };
+        return Effect.succeed(click);
+      },
+    };
+  },
 
   send: (threadId: ThreadId, text: string, options: SendOptions = {}): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -664,6 +685,7 @@ export const Thread = {
   setInteractionMode: (
     threadId: ThreadId,
     interactionMode: ProviderInteractionMode,
+    plannerExit?: PlannerRef,
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `setInteractionMode (${interactionMode})`,
@@ -674,6 +696,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-interaction-mode"),
         threadId: tid,
         interactionMode,
+        ...(plannerExit && { plannerExit }),
       }),
   }),
 

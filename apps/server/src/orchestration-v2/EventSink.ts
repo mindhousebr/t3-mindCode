@@ -795,6 +795,7 @@ const layerBase: Layer.Layer<
           const previous =
             review.ref && (yield* projectionStore.getPlan(threadId, review.ref.planId));
           const proposal = proposalEvents({
+            projectId: thread.projectId,
             event,
             run,
             nodeId: run.rootNodeId,

@@ -23,6 +23,12 @@ export const CanRememberProjectApproval = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+// Supplied only by the interactive RPC boundary. Command provenance is client-controlled.
+export const PlannerOperator = Context.Reference<"web" | "mobile" | undefined>(
+  "t3/orchestration-v2/PlannerOperator",
+  { defaultValue: () => undefined },
+);
+
 export const SteeringExecutionPolicyV2 = Schema.Literals(["active_steering", "interrupt_restart"]);
 export type SteeringExecutionPolicyV2 = typeof SteeringExecutionPolicyV2.Type;
 

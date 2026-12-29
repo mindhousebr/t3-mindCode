@@ -66,7 +66,7 @@ import {
   OrchestrationGetTurnDiffInput,
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
-import { PlannerProtection, PlannerRef, PlannerReview } from "./planner.ts";
+import { PlannerApprove, PlannerProtection, PlannerRef, PlannerReview } from "./planner.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ThreadIssueKey, ThreadIssueLink, ThreadIssueLinkSource } from "./issue.ts";
 import {
@@ -1918,6 +1918,7 @@ export const OrchestrationV2PlanArtifact = Schema.Union([
     ...OrchestrationV2PlanArtifactBaseFields,
     kind: Schema.Literal("proposed_plan"),
     revision: Schema.optionalKey(PositiveInt),
+    projectId: Schema.optionalKey(ProjectId),
     markdown: Schema.String,
   }),
   Schema.Struct({
@@ -3709,6 +3710,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
 export const OrchestrationV2Command = Schema.Union([
+  PlannerApprove,
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
     commandId: CommandId,
@@ -3723,6 +3725,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
+    sourcePlanRef: Schema.optionalKey(Schema.Never),
     plannerProtection: Schema.optionalKey(PlannerProtection),
     ...OrchestrationV2CreationFields,
     commandId: CommandId,
@@ -3768,6 +3771,7 @@ export const OrchestrationV2Command = Schema.Union([
      */
     initialMessage: Schema.optional(
       Schema.Struct({
+        sourcePlanRef: Schema.optionalKey(Schema.Never),
         messageId: MessageId,
         text: Schema.String,
         attachments: Schema.Array(ChatAttachment),
@@ -4027,6 +4031,7 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.interaction-mode.set"),
+    plannerExit: Schema.optionalKey(PlannerRef),
     plannerProtection: Schema.optionalKey(PlannerProtection),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4068,6 +4073,7 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** Decode older clients' implementation requests so the server can reject the entire send. */
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -4706,6 +4712,7 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+  sourcePlanRef: Schema.optionalKey(Schema.Never),
   plannerProtection: Schema.optionalKey(PlannerProtection),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
@@ -4729,6 +4736,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   group: Schema.optional(ThreadGroup),
   initialMessage: Schema.optional(
     Schema.Struct({
+      sourcePlanRef: Schema.optionalKey(Schema.Never),
       messageId: Schema.optional(MessageId),
       text: Schema.String,
       context: Schema.optional(OrchestrationMessageContext),

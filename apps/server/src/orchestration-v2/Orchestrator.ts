@@ -187,6 +187,7 @@ import {
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import {
   CanRememberProjectApproval,
+  PlannerOperator,
   CommandPolicyV2,
   followUpOwnerRun,
   goalCommandStopsActiveRun,
@@ -957,6 +958,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.interaction-mode.set":
     case "thread.model-selection.set":
     case "provider-session.detach":
+    case "planner.approve":
     case "message.dispatch":
     case "notification.delivery.accept":
     case "prepared-run.release":
@@ -4609,7 +4611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const ensureLaunchWorktree = Effect.fn("Orchestrator.ensureLaunchWorktree")(function* (
-    command: Extract<DispatchCommand, { readonly type: "message.dispatch" }>,
+    command: Extract<DispatchCommand, { readonly type: "message.dispatch" | "planner.approve" }>,
   ) {
     yield* awaitLaunchWorktree(command.threadId);
     const failure = yield* worktreeSetupTracker.workspaceFailure(command.threadId);
@@ -6287,6 +6289,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command))
       : null;
     let providerSwitchPlan = null;
+    if (
+      command.type === "thread.interaction-mode.set" &&
+      command.interactionMode !== "plan" &&
+      (thread.plannerReview?.ref || command.plannerExit) &&
+      (!(yield* PlannerOperator) ||
+        !command.plannerExit ||
+        command.plannerExit.planId !== thread.plannerReview?.ref?.planId ||
+        command.plannerExit.revision !== thread.plannerReview.ref.revision)
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Exit planning explicitly from the current proposal.",
+      });
+    }
     if (command.type === "thread.interaction-mode.set" && command.interactionMode === "plan") {
       yield* plannerCapabilities(providerAdapters, thread.modelSelection.instanceId).pipe(
         mapDispatchError(command),
@@ -9246,6 +9263,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     options?: {
       readonly preserveQueueHold: boolean;
+      readonly approvedPlan?: OrchestrationV2Run["sourcePlanRef"];
       readonly askingProviderThreadId?: ProviderThreadId | undefined;
       /** The run that asked the question this message answers. */
       readonly answeredRunId?: RunId | undefined;
@@ -10145,55 +10163,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : delegatedCompletion === undefined
           ? command.text
           : delegatedCompletionWakeDetail(delegatedCompletion.taskIds, projection.subagents);
-    const sourcePlanProjection =
-      command.sourcePlanRef === undefined
-        ? null
-        : yield* getProjectionWithPendingEvents(command.sourcePlanRef.threadId, events);
-    const sourcePlanArtifact =
-      command.sourcePlanRef === undefined
-        ? undefined
-        : yield* projectionStore
-            .getPlan(command.sourcePlanRef.threadId, command.sourcePlanRef.planId)
-            .pipe(mapDispatchError(command));
-    const sourcePlan = sourcePlanArtifact?.kind === "proposed_plan" ? sourcePlanArtifact : null;
-    if (command.sourcePlanRef !== undefined && sourcePlan === null) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Proposed plan ${command.sourcePlanRef.planId} does not exist on thread ${command.sourcePlanRef.threadId}.`,
-      });
-    }
-    if (
-      sourcePlanProjection !== null &&
-      sourcePlanProjection.thread.projectId !== projection.thread.projectId
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Proposed plan ${command.sourcePlanRef?.planId} belongs to a different project.`,
-      });
-    }
-    if (sourcePlan !== null && sourcePlan.status !== "active") {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Proposed plan ${sourcePlan.id} is not active.`,
-      });
-    }
-    const completeSourcePlan = (occurredAt: DateTime.Utc) =>
-      sourcePlan === null
-        ? Effect.void
-        : emit(
-            events,
-            command,
-          )({
-            type: "plan.updated",
-            threadId: sourcePlan.threadId,
-            ...(sourcePlan.runId === null ? {} : { runId: sourcePlan.runId }),
-            nodeId: sourcePlan.nodeId,
-            occurredAt,
-            payload: { ...sourcePlan, status: "completed" },
-          });
 
     let steerWhenReadyRunId: RunId | undefined;
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
@@ -10319,6 +10288,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
     const shouldQueue = queueBehindRun !== undefined && startsOrQueuesRun;
+    if (options?.approvedPlan && (shouldQueue || dispatchMode.type !== "start_immediately")) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: "planner.approve",
+        cause: "Finish the current work before approving this plan.",
+      });
+    }
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -10561,7 +10537,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
-        ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
@@ -10649,7 +10624,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: run,
       });
-      yield* completeSourcePlan(now);
       yield* emitEvent({
         type: "run-attempt.created",
         threadId: command.threadId,
@@ -11006,7 +10980,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         completedAt: null,
         checkpointId: null,
         contextHandoffId: legacyImportHandoff?.id ?? null,
-        ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
+        ...(options?.approvedPlan && { sourcePlanRef: options.approvedPlan }),
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
@@ -11163,7 +11137,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: run,
       });
-      yield* completeSourcePlan(now);
       const supersededForkTransfer = supersedesForkTransfer
         ? pendingForkTransferForThread(projection)
         : undefined;
@@ -11897,7 +11870,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         mergeBackHandoff?.id ??
         legacyImportRecoveryHandoff?.id ??
         null,
-      ...(command.sourcePlanRef === undefined ? {} : { sourcePlanRef: command.sourcePlanRef }),
+      ...(options?.approvedPlan && { sourcePlanRef: options.approvedPlan }),
       ...(command.restartContinuationOfRunId === undefined
         ? {}
         : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
@@ -12273,7 +12246,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: run,
     });
-    yield* completeSourcePlan(now);
     yield* emitEvent({
       type: "run-attempt.created",
       threadId: command.threadId,
@@ -19950,6 +19922,111 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   type PendingRestartStop = Pick<Parameters<typeof markStoppedRun>[0], "thread" | "run">;
 
+  const approvePlan = Effect.fn("Orchestrator.approvePlan")(function* (
+    command: Extract<DispatchCommand, { type: "planner.approve" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const { commandId, threadId, planId, revision, messageId } = command;
+    const reject = (cause: string) =>
+      new OrchestratorCommandRejectedError({ commandId, commandType: command.type, cause });
+    const creationSource = yield* PlannerOperator;
+    if (!creationSource) return yield* reject("Only a person can approve a plan.");
+    const thread = yield* refuseNativeSubagentMessage(command);
+    yield* refuseMovedThread(command, thread.handoff);
+    const review = thread.plannerReview;
+    if (
+      thread.interactionMode !== "plan" ||
+      review?.phase !== "ready" ||
+      !review.runId ||
+      review.ref?.planId !== planId ||
+      review.ref.revision !== revision
+    ) {
+      return yield* reject("This version of the plan is no longer ready for approval.");
+    }
+    const plan = yield* projectionStore.getPlan(threadId, planId).pipe(mapDispatchError(command));
+    if (
+      plan?.kind !== "proposed_plan" ||
+      plan.id !== planId ||
+      plan.threadId !== threadId ||
+      plan.projectId !== thread.projectId ||
+      plan.status !== "active" ||
+      plan.revision !== revision ||
+      !plan.runId ||
+      !plan.markdown.trim()
+    ) {
+      return yield* reject("The proposed plan is unavailable in this conversation.");
+    }
+    const { messages, runtimeRequests, runs } = yield* loadProjectionForCommand(
+      command,
+      ["messages", "runtimeRequests", "runs"],
+      {
+        messageIds: [messageId],
+        runtimeRequestStatuses: ["pending"],
+        runIds: [review.runId, plan.runId],
+      },
+    );
+    if (
+      ![review.runId, plan.runId].every((id) =>
+        runs.some((run) => run.id === id && run.status === "completed" && run.plannerProtection),
+      )
+    )
+      return yield* reject("The plan or its review is no longer available.");
+    if (
+      instanceDisabledForProject(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        thread.projectId,
+        thread.modelSelection.instanceId,
+      )
+    )
+      return yield* reject("The selected provider is disabled in this project.");
+    if (messages.length) return yield* reject("That message ID has already been used.");
+    if (
+      runtimeRequests.length ||
+      thread.handoff?.state === "pending" ||
+      (yield* hasPendingWorkAfterRun(threadId, review.runId)) ||
+      (yield* hasUnsettledCheckpointCapture(threadId)) ||
+      (yield* effectOutbox.hasPendingRestartContinuation(threadId).pipe(mapDispatchError(command)))
+    ) {
+      return yield* reject("Finish the current work before approving this plan.");
+    }
+    const now = yield* DateTime.now;
+    const { plannerProtection: _protection, plannerReview: _review, ...base } = thread;
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "thread.interaction-mode-updated",
+      threadId,
+      providerInstanceId: thread.providerInstanceId,
+      occurredAt: now,
+      payload: { ...base, interactionMode: "default", updatedAt: now },
+    });
+    yield* emitEvent({
+      type: "plan.updated",
+      threadId,
+      nodeId: plan.nodeId,
+      runId: plan.runId,
+      occurredAt: now,
+      payload: { ...plan, status: "completed" },
+    });
+    const message = {
+      type: "message.dispatch",
+      commandId,
+      threadId,
+      messageId,
+      text: `Implement this approved plan:\n\n${plan.markdown}`,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource,
+    } as const;
+    const cancelled = yield* dispatchMessage(message, events, effects, {
+      preserveQueueHold: true,
+      approvedPlan: { threadId, planId },
+    });
+    yield* recordSubagentFollowup(message, events).pipe(mapDispatchError(command));
+    return cancelled;
+  });
+
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: DispatchCommand,
     cascadeIds: ReadonlyArray<ThreadId>,
@@ -20348,6 +20425,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.project.adopt-folder":
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
+      case "planner.approve":
+        cancelUnsettledEffects = yield* approvePlan(command, events, effects);
+        break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
@@ -20721,6 +20801,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
+      command.type === "planner.approve" ||
       command.type === "message.dispatch" ||
       command.type === "queued-message.promote-to-steer" ||
       command.type === "thread.delete"
@@ -21137,9 +21218,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-  // Unlike settle, thread.archive accepts a busy thread and cancels its work, and an archived thread
-  // refuses the follow-ups still on their way. An agent's archive of its own thread waits for both.
-  const selfArchiveIsHeld = Effect.fn("Orchestrator.selfArchiveIsHeld")(
+  // An agent archiving its own thread and a person approving a plan must both wait
+  // for the latest turn's follow-ups, even when the turn itself has already ended.
+  const hasPendingWorkAfterRun = Effect.fn("Orchestrator.hasPendingWorkAfterRun")(
     function* (threadId: ThreadId, expectedLatestRunId: RunId) {
       const { runs, turnItems } = yield* projectionStore.getThreadRecords(
         threadId,
@@ -21202,6 +21283,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    if (
+      (command.type === "message.dispatch" && command.sourcePlanRef !== undefined) ||
+      (command.type === "thread.create" &&
+        (command.sourcePlanRef !== undefined ||
+          command.initialMessage?.sourcePlanRef !== undefined))
+    ) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Approve the current plan from its proposal.",
+      });
+    }
+    if (command.type === "planner.approve" && !(yield* PlannerOperator)) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Only a person can approve a plan.",
+      });
+    }
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
@@ -21211,9 +21311,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* awaitLatestRunCapture(command.sourceThreadId);
     }
     if (
-      command.type === "message.dispatch" &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active")
+      command.type === "planner.approve" ||
+      (command.type === "message.dispatch" &&
+        (command.dispatchMode.type === "start_immediately" ||
+          command.dispatchMode.type === "queue_after_active"))
     ) {
       yield* ensureLaunchWorktree(command);
     }
@@ -21260,6 +21361,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
+    if (message?.type === "planner.approve")
+      return yield* messageIntake.withLock(
+        message.threadId,
+        withSubagentParentLock(message.threadId, dispatch),
+      );
     if (message?.type === "message.dispatch")
       return yield* messageIntake.withLock(
         message.threadId,
@@ -22303,7 +22409,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return "applied" as const;
           }
           if (thread.archivedAt !== null) return "superseded" as const;
-          if (yield* selfArchiveIsHeld(input.threadId, input.expectedLatestRunId)) {
+          if (yield* hasPendingWorkAfterRun(input.threadId, input.expectedLatestRunId)) {
             return yield* new OrchestratorDispatchError({
               commandId: input.commandId,
               commandType: "thread.archive",

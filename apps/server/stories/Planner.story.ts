@@ -1,8 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import { PlanId, ProviderTurnId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PlannerReview } from "@t3tools/contracts/planner";
+import type { PlannerRef, PlannerReview } from "@t3tools/contracts/planner";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
+import * as Effect from "effect/Effect";
 
+import { PlannerOperator } from "../src/orchestration-v2/CommandPolicy.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 const story = Story.make({
@@ -10,6 +13,64 @@ const story = Story.make({
   providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
 });
 const protection = { plannerProtection: "advisory" } as const;
+
+it.effect("planner starts exactly one implementation from the approved snapshot", () => {
+  const t1 = Thread.ref("approval");
+  const latest: PlannerRef = { planId: PlanId.make("pending"), revision: 1 };
+  const click = Thread.approvePlan(t1, latest);
+  const markdown = "# Export\n\n1. Include headers.\n2. Verify totals.";
+  let before: OrchestrationV2ThreadProjection;
+  return story(
+    Story.when(Thread.create(t1, { interactionMode: "plan", runtimeMode: "approval-required" })),
+    Story.when(Thread.send(t1, "Plan", protection)),
+    Story.turnStarts(t1),
+    Story.emit(Provider.turnCompleted(t1, { plannerReply: { kind: "proposal", markdown } })),
+    Story.projection(t1, (projection) => {
+      assert.equal(projection.thread.plannerReview?.phase, "ready");
+      Object.assign(latest, projection.thread.plannerReview!.ref);
+    }),
+    Story.when(Thread.send(t1, "Why headers?", protection)),
+    Story.turnStarts(t1),
+    Story.when(Thread.approvePlan(t1, latest)),
+    Story.rejected("OrchestratorCommandRejectedError"),
+    Story.emit(Provider.assistantMessage(t1, "To identify each column.")),
+    Story.emit(Provider.turnCompleted(t1, { plannerReply: { kind: "unchanged", ref: latest } })),
+    Story.projection(t1, (projection) => {
+      before = projection;
+      assert.equal(before.thread.plannerReview?.phase, "ready");
+      assert.notEqual(before.thread.plannerReview?.runId, before.plans[0]?.runId);
+    }),
+    Story.failWrites(true),
+    Story.when(click),
+    Story.rejected("OrchestratorDispatchError", /Failed to write/),
+    Story.failWrites(false),
+    Story.projection(t1, (afterFailure) => {
+      assert.deepEqual(afterFailure.thread, before.thread);
+      assert.deepEqual(afterFailure.plans, before.plans);
+      assert.deepEqual(afterFailure.runs, before.runs);
+    }),
+    Story.when(click, Thread.approvePlan(t1, latest)),
+    Story.rejected("OrchestratorCommandRejectedError"),
+    Story.turnStarts(t1, /# Export\n\n1\. Include headers\.\n2\. Verify totals\.$/),
+    Story.when(click),
+    Story.projection(t1, (after) => {
+      const implementationRuns = after.runs.filter((run) => run.sourcePlanRef);
+      assert.equal(implementationRuns.length, 1);
+      assert.deepEqual(implementationRuns[0]?.sourcePlanRef, {
+        threadId: t1,
+        planId: latest.planId,
+      });
+      assert.equal(after.thread.interactionMode, "default");
+      assert.equal(after.thread.runtimeMode, before.thread.runtimeMode);
+      assert.equal(after.runs.length, before.runs.length + 1);
+      assert.isUndefined(after.thread.plannerReview);
+      assert.isUndefined(after.thread.plannerProtection);
+      assert.isUndefined(implementationRuns[0]?.plannerProtection);
+      assert.equal(after.plans.find((p) => p.id === latest.planId)?.status, "completed");
+    }),
+    Story.emit(Provider.turnCompleted(t1)),
+  ).pipe(Effect.provideService(PlannerOperator, "web"));
+});
 
 it.effect("planner invalidates the previous revision even with a reused provider id", () => {
   const t1 = Thread.ref("planner");
@@ -121,6 +182,7 @@ it.effect(
   "planner ignores incomplete cards and child turns, and retires the proposal on exit",
   () => {
     const threadId = Thread.ref("planner-exit");
+    const exitRef: PlannerRef = { planId: PlanId.make("pending"), revision: 1 };
     const childId = Thread.ref("research-agent");
     const planId = PlanId.make("native-child-plan");
     const child = Provider.turnItem(threadId, {
@@ -217,6 +279,7 @@ it.effect(
       publish,
       Story.projection(threadId, ({ thread, turnItems }) => {
         assert.equal(thread.plannerReview?.ref?.revision, 1);
+        Object.assign(exitRef, thread.plannerReview!.ref);
         assert.lengthOf(
           turnItems.filter(
             (item) => item.type === "proposed_plan" && item.markdown === "# Complete",
@@ -225,6 +288,8 @@ it.effect(
         );
       }),
       Story.when(Thread.setInteractionMode(threadId, "default")),
+      Story.rejected("OrchestratorCommandRejectedError"),
+      Story.when(Thread.setInteractionMode(threadId, "default", exitRef)),
       Story.projection(threadId, ({ thread, plans }) => {
         assert.isUndefined(thread.plannerReview);
         assert.equal(
@@ -244,6 +309,6 @@ it.effect(
       Story.projection(threadId, ({ thread }) =>
         assert.equal(thread.plannerReview?.ref?.revision, 2),
       ),
-    );
+    ).pipe(Effect.provideService(PlannerOperator, "mobile"));
   },
 );

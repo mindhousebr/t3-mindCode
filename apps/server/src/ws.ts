@@ -143,7 +143,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
-import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
+import { CanRememberProjectApproval, PlannerOperator } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -3264,6 +3264,11 @@ export const layerOrchestrationDispatchWsRpc = (options: {
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, clientAnalyticsProps: originProps } = options;
+      const plannerOperator = RpcAuthorization.canControlPlanner(currentSession)
+        ? originProps.surface === "mobile"
+          ? "mobile"
+          : "web"
+        : undefined;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -3320,8 +3325,9 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                         ThreadManagementService.withCreationProvenance(command, {
                           createdBy: "user",
                           creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
-                            "web",
+                            "creationSource" in command && command.creationSource === "mobile"
+                              ? "mobile"
+                              : "web",
                         }),
                         {
                           managesProviders:
@@ -3330,6 +3336,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                       )
                   ).pipe(
                     Effect.provide(intakeContext),
+                    Effect.provideService(
+                      PlannerOperator,
+                      command.type === "planner.approve" ||
+                        command.type === "thread.interaction-mode.set"
+                        ? plannerOperator
+                        : undefined,
+                    ),
                     Effect.provideService(
                       CanRememberProjectApproval,
                       currentSession.scopes.includes(AuthSettingsWriteScope),
@@ -3929,7 +3942,7 @@ const layerWsRpc = (
                               },
                             }),
                         createdBy: "user",
-                        creationSource: input.creationSource ?? "web",
+                        creationSource: input.creationSource === "mobile" ? "mobile" : "web",
                       });
                     }).pipe(Effect.provide(intakeContext)),
                   )

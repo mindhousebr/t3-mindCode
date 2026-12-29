@@ -45,6 +45,7 @@ import * as Statement from "effect/sql/Statement";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
+import { PlannerOperator } from "./CommandPolicy.ts";
 import * as DelegatedTaskQuestionReactor from "./DelegatedTaskQuestionReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -54,6 +55,12 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  makeRun,
+  makeThread,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
@@ -1272,7 +1279,7 @@ it.effect(
   },
 );
 
-it.effect("implements a proposed plan that the command projection leaves out", () =>
+it.effect("rejects implementation through an ordinary message", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -1288,6 +1295,7 @@ it.effect("implements a proposed plan that the command projection leaves out", (
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "plan",
+      plannerProtection: "advisory",
       branch: null,
       worktreePath: null,
       createdBy: "user",
@@ -1316,7 +1324,6 @@ it.effect("implements a proposed plan that the command projection leaves out", (
       messageId: MessageId.make("implement-plan-input"),
       text: "Implement the plan.",
       attachments: [],
-      sourcePlanRef: { threadId, planId },
       dispatchMode: { type: "defer_start" },
       createdBy: "user",
       creationSource: "web",
@@ -1335,11 +1342,128 @@ it.effect("implements a proposed plan that the command projection leaves out", (
         }),
       ),
     );
+    const injected = {
+      ...dispatch,
+      commandId: CommandId.make("forged-reference"),
+      plannerProtection: "advisory",
+      sourcePlanRef: { threadId, planId },
+    } as const;
+    assert.isTrue(yield* Effect.isFailure(orchestrator.dispatch(injected)));
+    const refused = yield* projections.getThreadProjection(threadId);
+    assert.equal(refused.thread.interactionMode, "plan");
+    assert.isEmpty(refused.runs);
+    assert.isEmpty(refused.messages);
     yield* orchestrator.dispatch({ ...dispatch, plannerProtection: "advisory" });
     assert.equal((yield* projections.getThread(threadId)).plannerProtection, "advisory");
 
-    assert.equal((yield* projections.getPlan(threadId, planId))?.status, "completed");
+    assert.equal((yield* projections.getPlan(threadId, planId))?.status, "active");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "serializes two approvals and refuses untrusted, stale or blocked decisions without consuming the plan",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:approval");
+      const runId = RunId.make("review");
+      const now = yield* DateTime.now;
+      const ref = { planId: PlanId.make("plan:current"), revision: 2 };
+      const thread = makeThread(threadId, now, {
+        modelSelection,
+        interactionMode: "plan",
+        plannerProtection: "advisory",
+        plannerReview: { phase: "ready", ref, runId },
+      });
+      yield* projections.apply(threadCreatedEvent("create", thread));
+      yield* projections.apply(
+        runEvent(
+          "run",
+          "run.created",
+          makeRun(threadId, runId, now, {
+            modelSelection,
+            plannerProtection: "advisory",
+          }),
+        ),
+      );
+      const proposal = (projectId: ProjectId) =>
+        projections.apply({
+          id: EventId.make(`proposal:${projectId}`),
+          type: "plan.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: ref.planId,
+            revision: ref.revision,
+            projectId,
+            threadId,
+            runId,
+            nodeId: NodeId.make("root"),
+            kind: "proposed_plan",
+            status: "active",
+            markdown: "# Plan",
+          },
+        });
+      const approve = (id: string, revision = ref.revision) =>
+        orchestrator.dispatch({
+          type: "planner.approve",
+          threadId,
+          commandId: CommandId.make(id),
+          messageId: MessageId.make(id),
+          planId: ref.planId,
+          revision,
+        });
+      const asUser = (id: string, revision?: number) =>
+        approve(id, revision).pipe(Effect.provideService(PlannerOperator, "web"));
+      yield* proposal(ProjectId.make("another-project"));
+      assert.isTrue(yield* Effect.isFailure(asUser("moved")));
+      yield* proposal(thread.projectId);
+      assert.isTrue(yield* Effect.isFailure(approve("untrusted")));
+      assert.isTrue(yield* Effect.isFailure(asUser("stale", 1)));
+      const question = {
+        id: EventId.make("pending"),
+        type: "runtime-request.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: RuntimeRequestId.make("question"),
+          nodeId: NodeId.make("root"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "user_input",
+          status: "pending",
+          responseCapability: { type: "message" },
+          createdAt: now,
+          resolvedAt: null,
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* projections.apply(question);
+      assert.isTrue(yield* Effect.isFailure(asUser("waiting")));
+      const before = yield* projections.getThreadProjection(threadId);
+      assert.equal(before.thread.interactionMode, "plan");
+      assert.equal(before.plans[0]?.status, "active");
+      assert.lengthOf(before.runs, 1);
+      assert.isEmpty(before.messages);
+      yield* projections.apply({
+        ...question,
+        id: EventId.make("answered"),
+        payload: { ...question.payload, status: "resolved", resolvedAt: now },
+      });
+      const results = yield* Effect.all([Effect.result(asUser("a")), Effect.result(asUser("b"))], {
+        concurrency: 2,
+      });
+      assert.lengthOf(results.filter(Result.isSuccess), 1);
+      const retry = yield* asUser(Result.isSuccess(results[0]) ? "a" : "b");
+      assert.isTrue(retry.replayed);
+      const after = yield* projections.getThreadProjection(threadId);
+      assert.equal(after.thread.interactionMode, "default");
+      assert.lengthOf(
+        after.runs.filter((run) => run.sourcePlanRef),
+        1,
+      );
+      assert.lengthOf(after.messages, 1);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("settles only the stopped run's background work, once", () =>
