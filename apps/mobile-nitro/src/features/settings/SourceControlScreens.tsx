@@ -7,8 +7,11 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerScopeCode,
+  issueTrackerScopeNames,
   issueTrackerScopeOptions,
   issueTrackerSummary,
+  matchingIssueTrackerScopes,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -23,7 +26,7 @@ import {
   type SourceControlHostSettings,
 } from "@t3tools/client-runtime/source-control-clients";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import type { SourceControlSignInPrompt } from "@t3tools/contracts/sourceControl";
 import * as Option from "effect/Option";
@@ -45,10 +48,12 @@ import { issueTrackerEnvironment, sourceControlEnvironment } from "../../state/s
 import { environmentProjects } from "../../state/threads.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, promptSecret, showAlert } from "../../ui/uikit.ts";
+import { promptSecret, showAlert } from "../../ui/uikit.ts";
 import { Note, SettingsPage, TextBlock } from "./controls.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { sourceControlMarks } from "./sourceControlIcons/index.ts";
@@ -868,8 +873,6 @@ export function IssueTrackerScreen() {
           environmentId={environmentId}
           tracker={tracker}
           bindings={bindings}
-          refreshing={query.isPending}
-          refreshFailed={query.error !== null}
           disabled={disabled}
         />
       ) : null}
@@ -999,93 +1002,37 @@ function IssueTrackerCredentialForm(props: {
   );
 }
 
-const UNBOUND = "";
-
 /** One row per project of the environment: which of the tracker's scopes it reads, if any. */
 function IssueTrackerProjectsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
   readonly bindings: IssueTrackerConnectionList["bindings"];
-  readonly refreshing: boolean;
-  readonly refreshFailed: boolean;
   readonly disabled: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<Navigation>();
   const { environmentId, tracker } = props;
   const projects = useAtomValue(environmentProjects.projectsAtom).filter(
     (project) => project.environmentId === environmentId,
   );
-  const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
-  const [saving, setSaving] = useState(false);
-  const held = Object.values(picks).some((scopes) => scopes !== undefined);
-  if (held && !saving && !props.refreshing && !props.refreshFailed) setPicks({});
-  const busy = saving || (held && props.refreshing);
-  const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? boundIssueTrackerScopes(tracker, props.bindings[projectId]);
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
-    if (props.disabled || busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
-    const before = picks[projectId];
-    setSaving(true);
-    setPicks((current) => ({
-      ...current,
-      [projectId]: boundIssueTrackerScopes(tracker, binding ?? undefined),
-    }));
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      issueTrackerEnvironment.bindProject,
-      { environmentId, input: issueTrackerBindInput(projectId, tracker, binding) },
-      { label: `bind project to ${tracker.displayName}` },
-    );
-    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
-    setSaving(false);
-  };
-  const locked = props.disabled || busy;
   const rows = projects.map((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
-    const value = bound(project.id);
-    const options = [
-      { key: UNBOUND, title: m(msg("Not bound")), selected: value.length === 0 },
-      ...issueTrackerScopeOptions(tracker, value)
-        .filter((scope) => scope.addable)
-        .map((scope) => ({
-          key: scope.key,
-          title: `${scope.name} (${scope.key})`,
-          selected: value.includes(scope.key),
-        })),
-    ];
-    const pick = () =>
-      void chooseOption(
-        m(
-          msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
-        ),
-        options,
-      ).then((index) => {
-        const key = options[index]?.key;
-        if (key === undefined) return;
-        void change(
-          project.id,
-          key === UNBOUND
-            ? []
-            : value.includes(key)
-              ? value.filter((scope) => scope !== key)
-              : [...value, key],
-        );
+    const value = boundIssueTrackerScopes(tracker, props.bindings[project.id]);
+    const open = () =>
+      navigation.push("IssueTrackerProject", {
+        environmentId,
+        tracker: tracker.tracker,
+        projectId: project.id,
+        ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
       });
     return (
       <GroupedRow
         key={project.id}
         icon="folder"
         title={project.title}
-        detail={
-          value.length === 0
-            ? m(msg("Not bound"))
-            : value
-                .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                .join(", ")
-        }
-        {...(locked ? { tint: theme.tertiary } : { onPress: pick, chevron: true })}
+        detail={value.length === 0 ? m(msg("Not bound")) : issueTrackerScopeNames(tracker, value)}
+        {...(props.disabled ? { tint: theme.tertiary } : { onPress: open, chevron: true })}
       />
     );
   });
@@ -1098,5 +1045,97 @@ function IssueTrackerProjectsSection(props: {
     >
       {rows}
     </GroupedSection>
+  );
+}
+
+/** apps/mobile's IssueTrackerProjectScreen: the searchable checklist of scopes one project reads. */
+export function IssueTrackerProjectScreen() {
+  const params = useRoute().params as SettingsRoutes["IssueTrackerProject"];
+  const { environmentId, projectId, accountId } = params;
+  const theme = useTheme();
+  const m = useMessages();
+  const list = useQuery(issueTrackerEnvironment.connections({ environmentId, input: {} }));
+  const canEdit = useAtomValue(issueTrackerEnvironment.bindProject.permissionAtom(environmentId));
+  const project = useAtomValue(environmentProjects.projectsAtom).find(
+    (entry) => entry.environmentId === environmentId && entry.id === projectId,
+  );
+  const tracker = [...(list.data?.trackers ?? []), ...(list.data?.accounts ?? [])].find(
+    (entry) => entry.tracker === params.tracker && entry.accountId === accountId,
+  );
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<ReadonlyArray<string> | null>(null);
+  const [saving, setSaving] = useState(false);
+  if (picked !== null && !saving && !list.isPending && list.error === null) setPicked(null);
+  if (!tracker || !project) {
+    return (
+      <SettingsPage>
+        <Unavailable />
+      </SettingsPage>
+    );
+  }
+
+  const value =
+    picked ?? boundIssueTrackerScopes(tracker, issueTrackerBindings(list.data)[projectId]);
+  const busy = saving || (picked !== null && list.isPending);
+  const rows = matchingIssueTrackerScopes(issueTrackerScopeOptions(tracker, value), query);
+  const toggle = async (key: string) => {
+    if (!canEdit || busy) return;
+    const next = value.includes(key) ? value.filter((scope) => scope !== key) : [...value, key];
+    setSaving(true);
+    setPicked(next);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      issueTrackerEnvironment.bindProject,
+      {
+        environmentId,
+        input: issueTrackerBindInput(
+          projectId,
+          tracker,
+          issueTrackerBindingFor(tracker, value, next),
+        ),
+      },
+      { label: `bind project to ${tracker.displayName}` },
+    );
+    if (result._tag !== "Success") setPicked(null);
+    setSaving(false);
+  };
+
+  return (
+    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <NavigationBar
+        itemStyle="standard"
+        title={{ text: project.title }}
+        search={{ placeholder: m(msg("Search by name")), onChange: setQuery }}
+      />
+      <ScrollPage paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
+        {rows.length === 0 ? (
+          <Note key="empty">{m(msg("Nothing matches that."))}</Note>
+        ) : (
+          <GroupedSection key="scopes">
+            {rows.map((scope) => {
+              const code = issueTrackerScopeCode(scope);
+              const locked = !canEdit || !scope.addable;
+              return (
+                <GroupedRow
+                  key={scope.key}
+                  title={scope.name}
+                  {...(code === null ? {} : { subtitle: code })}
+                  accessory={
+                    <Icon
+                      name={value.includes(scope.key) ? "checkmark.circle.fill" : "circle"}
+                      size={22}
+                      color={value.includes(scope.key) ? theme.icon : theme.iconMuted}
+                    />
+                  }
+                  {...(locked
+                    ? { tint: theme.tertiary }
+                    : { onPress: () => void toggle(scope.key) })}
+                />
+              );
+            })}
+          </GroupedSection>
+        )}
+      </ScrollPage>
+    </View>
   );
 }

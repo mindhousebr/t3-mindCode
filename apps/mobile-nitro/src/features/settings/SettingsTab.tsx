@@ -70,7 +70,11 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
-import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import {
+  IssueTrackerProjectScreen,
+  IssueTrackerScreen,
+  SourceControlProviderScreen,
+} from "./SourceControlScreens.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
@@ -386,6 +390,11 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="IssueTracker"
         component={StandardIssueTrackerScreen}
+        options={{ title: m(msg("Issue tracker")) }}
+      />
+      <SettingsStack.Screen
+        name="IssueTrackerProject"
+        component={IssueTrackerProjectScreen}
         options={{ title: m(msg("Issue tracker")) }}
       />
       <SettingsStack.Screen

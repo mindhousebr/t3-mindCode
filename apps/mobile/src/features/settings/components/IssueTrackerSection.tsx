@@ -1,14 +1,12 @@
 import {
   boundIssueTrackerScopes,
-  issueTrackerBindInput,
-  issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
-  issueTrackerScopeOptions,
+  issueTrackerScopeNames,
   issueTrackerSummary,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useNavigation } from "@react-navigation/native";
@@ -22,7 +20,6 @@ import { withUniwind } from "uniwind";
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
-import { Menu } from "../../../components/ui/Menu";
 import { SecretTextInput } from "../../../components/ui/SecretTextInput";
 import { useProjects } from "../../../state/entities";
 import { issueTrackerEnvironment } from "../../../state/issueTrackers";
@@ -34,7 +31,6 @@ import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
 
-const UNBOUND = "";
 const ThemedSvg = withUniwind(Svg);
 const ICON_SIZE = Platform.OS === "android" ? 20 : 18;
 
@@ -268,84 +264,32 @@ export function IssueTrackerProjectRows(props: {
   readonly environmentId: EnvironmentId;
   readonly tracker: IssueTrackerConnection;
   readonly bindings: IssueTrackerConnectionList["bindings"];
-  readonly refreshing: boolean;
-  readonly refreshFailed: boolean;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
+  const navigation = useNavigation();
   const { environmentId, tracker } = props;
-  const bind = useAtomCommand(issueTrackerEnvironment.bindProject, {
-    label: `bind project to ${tracker.displayName}`,
-  });
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [picks, setPicks] = useState<Partial<Record<ProjectId, ReadonlyArray<string>>>>({});
-  const [saving, setSaving] = useState(false);
-  const held = Object.values(picks).some((scopes) => scopes !== undefined);
-  if (held && !saving && !props.refreshing && !props.refreshFailed) setPicks({});
-  const busy = saving || (held && props.refreshing);
-  const bound = (projectId: ProjectId) =>
-    picks[projectId] ?? boundIssueTrackerScopes(tracker, props.bindings[projectId]);
-  const change = async (projectId: ProjectId, scopes: ReadonlyArray<string>) => {
-    if (props.disabled || busy) return;
-    const binding = issueTrackerBindingFor(tracker, bound(projectId), scopes);
-    const before = picks[projectId];
-    setSaving(true);
-    setPicks((current) => ({
-      ...current,
-      [projectId]: boundIssueTrackerScopes(tracker, binding ?? undefined),
-    }));
-    const result = await bind({
-      environmentId,
-      input: issueTrackerBindInput(projectId, tracker, binding),
-    });
-    if (result._tag !== "Success") setPicks((current) => ({ ...current, [projectId]: before }));
-    setSaving(false);
-  };
   return projects.map((project) => {
     // A project bound to another tracker or account keeps that binding; this row shows it unbound.
-    const value = bound(project.id);
-    const options = issueTrackerScopeOptions(tracker, value);
-    const toggle = (key: string) =>
-      key === UNBOUND
-        ? []
-        : value.includes(key)
-          ? value.filter((scope) => scope !== key)
-          : [...value, key];
-    const locked = props.disabled || busy;
+    const value = boundIssueTrackerScopes(tracker, props.bindings[project.id]);
     return (
-      <Menu
+      <SettingsRow
         key={project.id}
-        title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-        actions={[
-          {
-            id: UNBOUND,
-            title: gt`Not bound`,
-            state: value.length === 0 ? "on" : "off",
-            attributes: { disabled: locked },
-          },
-          ...options.map((scope) => ({
-            id: scope.key,
-            title: `${scope.name} (${scope.key})`,
-            state: value.includes(scope.key) ? ("on" as const) : ("off" as const),
-            attributes: { disabled: locked || !scope.addable },
-          })),
-        ]}
-        onPressAction={({ nativeEvent }) => void change(project.id, toggle(nativeEvent.event))}
-      >
-        <SettingsRow
-          icon="folder"
-          label={project.title}
-          valuePosition="trailing"
-          value={
-            value.length === 0
-              ? gt`Not bound`
-              : value
-                  .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
-                  .join(", ")
-          }
-          disabled={locked}
-        />
-      </Menu>
+        icon="folder"
+        label={project.title}
+        valuePosition="trailing"
+        value={value.length === 0 ? gt`Not bound` : issueTrackerScopeNames(tracker, value)}
+        disabled={props.disabled}
+        onPress={() =>
+          navigation.navigate("SettingsIssueTrackerProject", {
+            environmentId,
+            tracker: tracker.tracker,
+            projectId: project.id,
+            ...(tracker.accountId === undefined ? {} : { accountId: tracker.accountId }),
+          })
+        }
+      />
     );
   });
 }

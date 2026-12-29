@@ -9,6 +9,7 @@ import {
   type IssueTrackerProjectBinding,
 } from "@t3tools/contracts/issue";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { foldSearchText } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Atom from "effect/reactivity/Atom";
@@ -204,6 +205,35 @@ export function issueTrackerScopeOptions(
     ...tracker.scopes,
     ...bound.filter((key) => !offered.has(key)).map((key) => ({ key, name: key })),
   ].map((scope) => ({ ...scope, addable: !full || bound.includes(scope.key) }));
+}
+
+const UUID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+
+/** The key people know a scope by, such as Linear's `ENG`; null for an id that says nothing. */
+export function issueTrackerScopeCode(scope: {
+  readonly key: string;
+  readonly name: string;
+}): string | null {
+  return scope.key === scope.name || UUID.test(scope.key) ? null : scope.key;
+}
+
+export function matchingIssueTrackerScopes<
+  Scope extends { readonly key: string; readonly name: string },
+>(scopes: ReadonlyArray<Scope>, query: string): ReadonlyArray<Scope> {
+  const needle = foldSearchText(query.trim());
+  return scopes.filter((scope) =>
+    foldSearchText(`${scope.name} ${issueTrackerScopeCode(scope) ?? ""}`).includes(needle),
+  );
+}
+
+/** The bound scopes' names on one line; a scope the tracker no longer lists shows its key. */
+export function issueTrackerScopeNames(
+  tracker: IssueTrackerConnection,
+  bound: ReadonlyArray<string>,
+): string {
+  return bound
+    .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
+    .join(", ");
 }
 
 export function hasIssueTrackerTeams(

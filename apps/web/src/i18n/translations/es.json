@@ -8993,6 +8993,8 @@
   "0aa4351f9b03a0f4": ["Elige uno o más ", ["scope"], "s de ", ["tracker"], " para cada proyecto. Sus issues aparecen junto a las del repositorio, y los agentes crean issues nuevas en el primero, salvo que se les pida otro."],
   "15c195c21d74e854": [["scope"], " de ", ["tracker"], " para ", ["project"]],
   "08cbda46f4044edb": "Sin vincular",
+  "94aa6bf2318d523f": "Buscar por nombre",
+  "08764e8161a057bb": "Nada coincide con eso.",
   "de1ce76602af2a2d": "Otra cuenta",
   "27bc969b35a90c51": ["Conecta un segundo espacio de trabajo o usuario de ", ["tracker"], "."],
   "88800e359e197493": ["Para la nueva cuenta de ", ["tracker"], "."],

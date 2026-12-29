@@ -9234,6 +9234,8 @@
   "0aa4351f9b03a0f4": ["Wähle für jedes Projekt ein oder mehrere ", ["scope"], "s in ", ["tracker"], ". Ihre Issues erscheinen neben denen des Repositorys, und Agenten legen neue Issues im ersten an, sofern kein anderes verlangt wird."],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " für ", ["project"]],
   "08cbda46f4044edb": "Nicht zugeordnet",
+  "94aa6bf2318d523f": "Nach Namen suchen",
+  "08764e8161a057bb": "Nichts passt dazu.",
   "de1ce76602af2a2d": "Anderes Konto",
   "27bc969b35a90c51": ["Verbinde einen zweiten ", ["tracker"], "-Workspace oder -Nutzer."],
   "88800e359e197493": ["Für das neue ", ["tracker"], "-Konto."],

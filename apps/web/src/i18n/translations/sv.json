@@ -8734,6 +8734,8 @@
   "0aa4351f9b03a0f4": ["Välj en eller flera ", ["scope"], " i ", ["tracker"], " för varje projekt. Deras ärenden listas bredvid repots egna, och agenter skapar nya ärenden i det första om de inte ombeds välja ett annat."],
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "08cbda46f4044edb": "Inte kopplad",
+  "94aa6bf2318d523f": "Sök efter namn",
+  "08764e8161a057bb": "Inget matchar det.",
   "de1ce76602af2a2d": "Ett annat konto",
   "27bc969b35a90c51": ["Anslut en andra ", ["tracker"], "-arbetsyta eller användare."],
   "88800e359e197493": ["För det nya ", ["tracker"], "-kontot."],

@@ -6,13 +6,16 @@ import {
   issueTrackerBindingFor,
   issueTrackerBindings,
   issueTrackerConnectFailure,
+  issueTrackerScopeCode,
+  issueTrackerScopeNames,
   issueTrackerScopeOptions,
   issueTrackerSummary,
+  matchingIssueTrackerScopes,
 } from "@t3tools/client-runtime/state/issue-trackers";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ExternalLinkIcon, PlusIcon, XIcon } from "lucide-react";
-import { useState, type ElementType } from "react";
+import { useRef, useState, type ElementType } from "react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnection, IssueTrackerConnectionList } from "@t3tools/contracts/issue";
 
@@ -27,8 +30,17 @@ import { Badge } from "../ui/badge";
 import { CheckboxMark } from "../ui/checkbox";
 import { Button, InlineButton } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
+import {
+  Combobox,
+  ComboboxEmpty,
+  ComboboxItem,
+  ComboboxList,
+  ComboboxPopup,
+  ComboboxSearchInput,
+  ComboboxTrigger,
+} from "../ui/combobox";
 import { Input } from "../ui/input";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SelectButton } from "../ui/select";
 import { Skeleton } from "../ui/skeleton";
 import { SecretInput } from "./SecretInput";
 import { SettingsRow, SettingsSection } from "./settingsLayout";
@@ -312,6 +324,85 @@ function TrackerRow({
   );
 }
 
+/** The searchable checklist of a tracker's scopes for one project. */
+function ScopePicker({
+  tracker,
+  value,
+  label,
+  disabled,
+  onChange,
+}: {
+  readonly tracker: IssueTrackerConnection;
+  readonly value: ReadonlyArray<string>;
+  readonly label: string;
+  readonly disabled: boolean;
+  readonly onChange: (scopes: ReadonlyArray<string>) => void;
+}) {
+  const gt = useGT();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [query, setQuery] = useState("");
+  const options = issueTrackerScopeOptions(tracker, value);
+  const shown = matchingIssueTrackerScopes(options, query);
+  const names = new Map(options.map((scope) => [scope.key, scope.name]));
+  return (
+    <Combobox
+      multiple
+      items={options.map((scope) => scope.key)}
+      filteredItems={shown.map((scope) => scope.key)}
+      filter={null}
+      itemToStringLabel={(key: string) => names.get(key) ?? key}
+      autoHighlight
+      value={[...value]}
+      inputValue={query}
+      onInputValueChange={setQuery}
+      onOpenChange={(open) => {
+        if (open) setQuery("");
+      }}
+      onValueChange={(next) => {
+        if (!disabled) onChange(next);
+      }}
+    >
+      <ComboboxTrigger
+        render={
+          <SelectButton
+            ref={anchor}
+            aria-label={label}
+            size="sm"
+            className="w-full @min-[32rem]/settings-row:w-56"
+          >
+            <span className="truncate">
+              {value.length === 0 ? gt`Not bound` : issueTrackerScopeNames(tracker, value)}
+            </span>
+          </SelectButton>
+        }
+      />
+      <ComboboxPopup anchor={anchor} align="end" className="w-72">
+        <ComboboxSearchInput placeholder={gt`Search by name`} />
+        <ComboboxEmpty>{gt`Nothing matches that.`}</ComboboxEmpty>
+        <ComboboxList scrollAreaClassName="max-h-72">
+          {shown.map((scope, index) => {
+            const code = issueTrackerScopeCode(scope);
+            return (
+              <ComboboxItem
+                key={scope.key}
+                index={index}
+                value={scope.key}
+                disabled={!scope.addable}
+                selectedFill={false}
+              >
+                <CheckboxMark checked={value.includes(scope.key)} />
+                <span className="min-w-0 truncate">
+                  {code === null ? scope.name : `${scope.name} (${code})`}
+                </span>
+              </ComboboxItem>
+            );
+          })}
+        </ComboboxList>
+      </ComboboxPopup>
+    </Combobox>
+  );
+}
+
 /** One picker per project of this environment: which of the tracker's scopes it reads, if any. */
 function ProjectBindings({
   environmentId,
@@ -366,50 +457,18 @@ function ProjectBindings({
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
         const value = bound(project.id);
-        const options = issueTrackerScopeOptions(tracker, value);
         return (
           <SettingsRow
             key={project.id}
             title={project.title}
             control={
-              <Select
-                multiple
-                value={[...value]}
+              <ScopePicker
+                tracker={tracker}
+                value={value}
+                label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
                 disabled={busy}
-                onValueChange={(next) => void change(project.id, next)}
-              >
-                <SelectTrigger
-                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
-                  className="w-full @min-[32rem]/settings-row:w-56"
-                  size="sm"
-                >
-                  <SelectValue>
-                    {value.length === 0
-                      ? gt`Not bound`
-                      : value
-                          .map(
-                            (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
-                          )
-                          .join(", ")}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup>
-                  {options.map((scope) => (
-                    <SelectItem
-                      key={scope.key}
-                      value={scope.key}
-                      disabled={!scope.addable}
-                      // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
-                      data-selected={undefined}
-                    >
-                      <span className="flex items-center gap-2">
-                        <CheckboxMark checked={value.includes(scope.key)} />
-                        {scope.name} ({scope.key})
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
+                onChange={(next) => void change(project.id, next)}
+              />
             }
           />
         );

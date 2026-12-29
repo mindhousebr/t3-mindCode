@@ -214,8 +214,6 @@ export function SettingsIssueTrackerRouteScreen({
                 environmentId={environmentId}
                 tracker={tracker}
                 bindings={issueTrackerBindings(query.data)}
-                refreshing={query.isPending}
-                refreshFailed={query.error !== null}
                 disabled={disabled}
               />
             </SettingsSection>
