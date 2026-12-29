@@ -1,4 +1,16 @@
-# T3 Code
+# Mind Code
+
+## Mind Code Windows builds and updates
+
+This fork ships Mind Code for Windows x64 from `witsdigital/mindCode`. Keep the updater pointed at this repository. Use [`$deploy-windows`](.agents/skills/deploy-windows/SKILL.md) for builds, deployments and update diagnostics. The [release runbook](docs/operations/03_release.md#mind-code-on-windows-x64) covers prerequisites, signing and manual builds.
+
+- **Development.** Push normal work to `main` or a feature branch. **Every push to `prod` publishes a stable update** through [Mind Code Update](.github/workflows/mind-code-update.yml). Only push there when the user asks to release.
+- **Build only.** From the repository root, run `vp run dist:desktop:win:x64 --build-version X.Y.Z` with a concrete test version. The files land in `release/`. For a CI build without publication, run **Mind Code Update** manually with **Publish** unchecked.
+- **Version.** Check the [latest published release](https://github.com/witsdigital/mindCode/releases/latest) for the shipped version. Each queued production build increments the patch from the higher of that version and `apps/desktop/package.json`. Leave version bumps and tags to the workflow. A manual publication needs a new, higher stable version.
+- **Publish.** Run `git fetch origin`, confirm local `main` matches the intended commit on `origin/main`, and inspect `git log --oneline origin/prod..main`. Run `vp run check:changed` before `git push origin main:prod`. If the push would require force, reconcile the branches first.
+- **Verify.** Check the [Actions run](https://github.com/witsdigital/mindCode/actions/workflows/mind-code-update.yml) for that commit and confirm the latest `vX.Y.Z` release contains `Mind-Code-X.Y.Z-x64.exe`, its `.blockmap` and `latest.yml`. Report the version, download link and signing status. Older installations without an update source need the installer once. Future stable updates are available in the app.
+
+## Upstream T3 Code
 
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot) and serves web, desktop, and mobile clients.
 
