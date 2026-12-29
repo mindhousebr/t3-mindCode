@@ -1701,7 +1701,31 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       KeyEvent.KEYCODE_META_RIGHT,
     )
 
+    private fun plannerCommand(event: KeyEvent): String? {
+      if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) return null
+      val key = when (event.keyCode) {
+        KeyEvent.KEYCODE_TAB -> "tab"
+        KeyEvent.KEYCODE_ENTER -> "enter"
+        in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z, in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ->
+          event.displayLabel.lowercaseChar().toString()
+        else -> return null
+      }
+      val id = enabledHardwareCommands.firstOrNull { value ->
+        if (!value.startsWith("togglePlanner")) return@firstOrNull false
+        val parts = value.split(':')
+        val flags = parts.getOrNull(1) ?: "s"
+        (parts.getOrNull(2) ?: "tab") == key &&
+          event.isShiftPressed == ('s' in flags) && event.isAltPressed == ('a' in flags) &&
+          event.isMetaPressed == ('d' in flags) && event.isCtrlPressed == ('m' in flags || 'c' in flags)
+      } ?: return null
+      val editor = runCatching { AndroidHost.activity.currentFocus }.getOrNull() as? android.widget.EditText ?: return null
+      if (!editor.hasWindowFocus() || editor.selectionStart != editor.selectionEnd ||
+          android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editor.editableText) >= 0) return null
+      return id
+    }
+
     private fun hardwareCommandFor(event: KeyEvent): String? {
+      plannerCommand(event)?.let { return it }
       if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
         return when (event.keyCode) {
           KeyEvent.KEYCODE_DPAD_DOWN -> "paletteNext"

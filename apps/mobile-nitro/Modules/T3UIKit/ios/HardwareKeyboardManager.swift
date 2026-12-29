@@ -50,6 +50,18 @@ public final class T3HardwareKeyboardManager {
       commands.append(command)
     }
 
+    for id in enabledCommands where id.hasPrefix("togglePlanner") {
+      let parts = id.split(separator: ":")
+      let flags = parts.count == 3 ? String(parts[1]) : "s"
+      let key = parts.count == 3 ? String(parts[2]) : "tab"
+      let input = key == "tab" ? "\t" : key == "enter" ? "\r" : key
+      var modifiers: UIKeyModifierFlags = []
+      if flags.contains("m") || flags.contains("d") { modifiers.insert(.command) }
+      if flags.contains("c") { modifiers.insert(.control) }
+      if flags.contains("a") { modifiers.insert(.alternate) }
+      if flags.contains("s") { modifiers.insert(.shift) }
+      add(id, input, modifiers, "Planning")
+    }
     add("commandPalette", "k", .command, "Command Palette")
     add("newTask", "n", .command, "New Thread")
     add("focusSearch", "f", .command, "Find")
@@ -77,6 +89,11 @@ public final class T3HardwareKeyboardManager {
     guard listener != nil, let command = sender as? UIKeyCommand,
       let id = command.propertyList as? String, enabledCommands.contains(id)
     else { return false }
+    if id.hasPrefix("togglePlanner") {
+      guard let input = activeFirstResponder() as? UITextView,
+        input.markedTextRange == nil, input.selectedRange.length == 0
+      else { return false }
+    }
     if id == "commandPalette" || id == "paletteNext" || id == "palettePrevious"
       || id == "paletteSubmit" || id == "paletteDismiss",
       let input = activeFirstResponder() as? UITextInput,

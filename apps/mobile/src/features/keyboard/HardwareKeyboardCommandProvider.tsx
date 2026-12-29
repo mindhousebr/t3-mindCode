@@ -113,6 +113,11 @@ export function HardwareKeyboardCommandProvider({
   );
   const enabledCommands = useMemo(() => {
     const commands = new Set<HardwareKeyboardCommand>(registeredCommands);
+    commands.delete("planIdea");
+    commands.delete("exitPlanning");
+    if (paletteOpen)
+      for (const command of commands)
+        if (command.startsWith("togglePlanner")) commands.delete(command);
     commands.add("newTask");
     commands.add("commandPalette");
     if (pathname !== "/" && !pathname.startsWith("/threads/")) {
@@ -129,7 +134,7 @@ export function HardwareKeyboardCommandProvider({
       if (pathname.split("/")[4] !== "terminal") commands.add("copyThreadReference");
     }
     return [...commands];
-  }, [activeThreadRef, pathname, registeredCommands, navigation]);
+  }, [activeThreadRef, pathname, registeredCommands, navigation, paletteOpen]);
 
   const onCommand = useCallback(
     (command: HardwareKeyboardCommand) => {

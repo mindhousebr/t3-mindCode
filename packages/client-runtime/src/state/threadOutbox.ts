@@ -10,7 +10,8 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
-import { isPlannerFailure, mustPausePlanner } from "../planner.ts";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { isPlannerFailure, mustPausePlanner, plannerProtectionFor } from "../planner.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
@@ -22,6 +23,32 @@ export function threadOutboxRetryDelayMs(attempt: number): number {
 }
 
 export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send" | "pause";
+
+export function queuedPlannerSettings(
+  message: {
+    readonly interactionMode?: ProviderInteractionMode;
+    readonly plannerProtection?: PlannerProtection | undefined;
+    readonly modelSelection?: ModelSelection;
+    readonly createdAt: string;
+  },
+  providers: readonly ServerProvider[] | undefined,
+  current?: Pick<EnvironmentThreadShell, "runtime" | "interactionMode" | "modelSelection">,
+) {
+  const instanceId = (message.modelSelection ?? current?.modelSelection)?.instanceId;
+  const runtime = current?.runtime;
+  const error = runtime && runtime.providerInstanceId === instanceId ? runtime.lastErrorCode : null;
+  const effectiveProtection = plannerProtectionFor(
+    providers?.find((p) => p.instanceId === instanceId),
+    error,
+  );
+  return {
+    interactionMode: message.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+    ...(message.plannerProtection ? { plannerProtection: message.plannerProtection } : {}),
+    ...(current ? { currentInteractionMode: current.interactionMode } : {}),
+    ...(effectiveProtection ? { effectiveProtection } : {}),
+    ...(runtime && runtime.updatedAt > message.createdAt && error ? { lastErrorCode: error } : {}),
+  };
+}
 
 export function resolveThreadOutboxDeliveryAction(input: {
   readonly isCreation: boolean;

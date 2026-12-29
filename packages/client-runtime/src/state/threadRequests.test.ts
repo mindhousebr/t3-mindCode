@@ -316,6 +316,24 @@ const projection: OrchestrationV2ThreadProjection = {
 };
 
 describe("pending v2 questions", () => {
+  it("planner keeps the provider recommendation out of the answer until the user chooses", () => {
+    const turnItems = projection.turnItems.map((item) =>
+      item.type === "user_input_request"
+        ? {
+            ...item,
+            questions: item.questions.map((q) => ({
+              ...q,
+              allowCustomAnswer: true,
+              initialAnswer: "Continue",
+            })),
+          }
+        : item,
+    );
+    const request = derivePendingThreadRequests({ ...projection, turnItems }, "plan")
+      .userInputs[0]!;
+    expect(seedUserInputDraftAnswers(request.questions, {})).toEqual({});
+    expect(request.questions[0]?.options?.[0]?.label).toBe("Continue");
+  });
   it("keeps message responses available after the originating runtime exits", () => {
     expect(projection.providerSessions).toEqual([]);
     expect(derivePendingThreadRequests(projection).userInputs).toEqual([

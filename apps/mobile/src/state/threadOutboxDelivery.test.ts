@@ -162,7 +162,13 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { threadComposerErrorsAtom } from "./thread-composer-error";
-import type { QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  resolveThreadOutboxDeliveryAction,
+  resolveThreadOutboxDispatchStep,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 import * as composerDrafts from "./use-composer-drafts";
 import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
@@ -377,6 +383,49 @@ describe("thread outbox drain delivery cleanup", () => {
 });
 
 describe("thread outbox recovery rollback", () => {
+  it.effect("planner keeps drafts when reconnect needs confirmation", () =>
+    Effect.gen(function* () {
+      const original: QueuedThreadMessage = {
+        ...queuedMessage({
+          messageId: "planning",
+          text: "Review this",
+          fileUri: "file:///report.pdf",
+        }),
+        interactionMode: "plan",
+        plannerProtection: "read-only",
+      };
+      const queued = decodeQueuedThreadMessage(encodeQueuedThreadMessage(original));
+      yield* Effect.promise(() => harness.manager.enqueue(queued));
+      const step = resolveThreadOutboxDispatchStep({
+        deliveryAction: resolveThreadOutboxDeliveryAction({
+          ...queued,
+          isCreation: false,
+          threadExists: true,
+          shellStatus: "live",
+          environmentConnected: true,
+          currentInteractionMode: "plan",
+          effectiveProtection: "advisory",
+        }),
+        fileAttachments: queued.attachments,
+        serverConfig: { maxFileUploadBytes: undefined },
+      });
+      expect(step.step).toBe("restore");
+      expect(queued.interactionMode).toBe("plan");
+      expect(queued.plannerProtection).toBe("read-only");
+      yield* restoreRejectedQueuedMessage(queued, "Check planning settings");
+      expect(appAtomRegistry.get(acknowledgedThreadMessagesAtom)).toHaveLength(0);
+      expect(
+        composerDrafts.getComposerDraftSnapshot(
+          scopedThreadKey(queued.environmentId, queued.threadId),
+        ),
+      ).toMatchObject({
+        text: original.text,
+        attachments: original.attachments,
+        interactionMode: "plan",
+        plannerProtection: "read-only",
+      });
+    }),
+  );
   it("reopens a rejected task with setup edits and every attachment, even above the send cap", async () => {
     const message = queuedMessage({ messageId: "failed-setup", text: "Original prompt" });
     const sourceKey = `${message.environmentId}:${message.threadId}`;

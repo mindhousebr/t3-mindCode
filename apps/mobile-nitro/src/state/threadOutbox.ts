@@ -1,3 +1,6 @@
+import { PlannerProtection } from "@t3tools/contracts/planner";
+import { queuedPlannerSettings } from "@t3tools/client-runtime/state/thread-outbox";
+import { randomUUID } from "../platform/native.ts";
 import { setBackgroundUse } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -73,6 +76,7 @@ const QueuedNewChat = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  plannerProtection: Schema.optionalKey(PlannerProtection),
   projectId: ProjectId,
   projectTitle: Schema.String,
   projectCwd: Schema.String,
@@ -91,6 +95,7 @@ const QueuedNewChat = Schema.Struct({
   createdAt: Schema.String,
   /** Why the server refused it; it then waits for Retry or Delete. */
   failure: Schema.optional(Schema.String),
+  plannerWarning: Schema.optionalKey(Schema.Boolean),
 });
 export type QueuedNewChat = typeof QueuedNewChat.Type;
 
@@ -247,14 +252,18 @@ const readOutbox = () => appAtomRegistry.get(threadOutboxAtom);
 
 // Delivery and machine removal are final even if saving fails. The next successful
 // write persists the whole list, so only then can we discard the old file's attachments.
-function settleChats(matches: (chat: QueuedNewChat) => boolean, failure?: string) {
+function settleChats(
+  matches: (chat: QueuedNewChat) => boolean,
+  failure?: string,
+  plannerWarning = false,
+) {
   return runSerialized(async () => {
     const current = readOutbox();
     if (!pendingDiskCleanup && !current.some(matches)) return;
     const chats = current.flatMap((chat) => {
       if (!matches(chat)) return [chat];
       attempts.delete(chat.messageId);
-      if (failure !== undefined) return [{ ...chat, failure }];
+      if (failure !== undefined) return [{ ...chat, failure, plannerWarning }];
       (pendingDiskCleanup ??= []).push(...chat.attachments);
       return [];
     });
@@ -340,9 +349,9 @@ function scheduleRetry(chat: QueuedNewChat) {
 }
 
 /** A refused chat stays listed as Unsent for Retry or Delete; the alert says why it stopped. */
-function fail(chat: QueuedNewChat, message: string) {
+function fail(chat: QueuedNewChat, message: string, plannerWarning = false) {
   alert(mNow(msg("Could not start thread")), message);
-  return settleChats((current) => current.messageId === chat.messageId, message);
+  return settleChats((current) => current.messageId === chat.messageId, message, plannerWarning);
 }
 
 /**
@@ -360,6 +369,36 @@ async function deliver(chat: QueuedNewChat) {
       await finish(chat);
       return;
     }
+    const mayDeliver = async () => {
+      if (!readEnvironmentReady(chat.environmentId)) {
+        scheduleRetry(chat);
+        return false;
+      }
+      if (chat.interactionMode !== "plan") return true;
+      const providers = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(chat.environmentId),
+      )?.providers;
+      const settings = queuedPlannerSettings(chat, providers);
+      if (
+        resolveThreadOutboxDeliveryAction({
+          ...settings,
+          isCreation: true,
+          threadExists: false,
+          shellStatus: "live",
+          environmentConnected: true,
+        }) === "send"
+      )
+        return true;
+      await fail(
+        chat,
+        settings.effectiveProtection
+          ? mNow(msg("The agent was told to wait for your approval, but can still change files."))
+          : mNow(msg("Choose an agent that supports proposed plans.")),
+        settings.effectiveProtection === "advisory",
+      );
+      return false;
+    };
+    if (!(await mayDeliver())) return;
     const uploaded = await uploadAttachmentsForSend(chat.environmentId, chat.attachments, signal);
     if (signal.aborted) return;
     if (uploaded._tag === "Failed") {
@@ -368,7 +407,7 @@ async function deliver(chat: QueuedNewChat) {
       return;
     }
     const workspace = await pullRequestWorkspace(chat, signal);
-    if (workspace === null || signal.aborted) return;
+    if (workspace === null || signal.aborted || !(await mayDeliver())) return;
     const isWorktree = workspace.workspaceMode === "worktree";
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -390,6 +429,8 @@ async function deliver(chat: QueuedNewChat) {
           titleSeed: chat.title,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,
+          ...(chat.plannerProtection ? { plannerProtection: chat.plannerProtection } : {}),
+          resendAfterSocketLoss: false,
           bootstrap: {
             createThread: {
               projectId: chat.projectId,
@@ -603,8 +644,19 @@ export function retryQueuedChat(messageId: MessageId): Promise<boolean> {
   return runSerialized(async () => {
     const chats = readOutbox().map((chat) => {
       if (chat.messageId !== messageId) return chat;
-      const { failure: _failure, ...retry } = chat;
-      return retry;
+      const { failure: _failure, plannerWarning, ...retry } = chat;
+      if (chat.interactionMode !== "plan") return retry;
+      const providers = appAtomRegistry.get(
+        serverEnvironment.configValueAtom(chat.environmentId),
+      )?.providers;
+      const { effectiveProtection } = queuedPlannerSettings(chat, providers);
+      return {
+        ...retry,
+        commandId: CommandId.make(randomUUID()),
+        ...(plannerWarning && effectiveProtection === "advisory"
+          ? { plannerProtection: effectiveProtection }
+          : {}),
+      };
     });
     try {
       await writeOutbox(chats);

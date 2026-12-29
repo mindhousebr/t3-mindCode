@@ -1,3 +1,4 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -509,7 +510,11 @@ export async function startNewChat(input: {
     title,
     modelSelection,
     runtimeMode,
-    interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+    ...plannerTurn(
+      settings.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+      config?.providers,
+      modelSelection.instanceId,
+    ),
     projectId: project.id,
     projectTitle: project.title,
     projectCwd: project.workspaceRoot,

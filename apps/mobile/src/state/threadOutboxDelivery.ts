@@ -1,3 +1,4 @@
+import { queuedPlannerSettings } from "@t3tools/client-runtime/state/thread-outbox";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -438,6 +439,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
       );
       updateComposerDraftSettings(draftKey, {
         ...(kept.modelSelection !== undefined ? { modelSelection: kept.modelSelection } : {}),
+        ...(kept.plannerProtection ? { plannerProtection: kept.plannerProtection } : {}),
         ...(kept.runtimeMode !== undefined ? { runtimeMode: kept.runtimeMode } : {}),
         ...(kept.interactionMode !== undefined ? { interactionMode: kept.interactionMode } : {}),
       });
@@ -556,6 +558,9 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       updateComposerDraftSettings(draftKey, {
         ...(queuedMessage.modelSelection ? { modelSelection: queuedMessage.modelSelection } : {}),
         ...(queuedMessage.runtimeMode ? { runtimeMode: queuedMessage.runtimeMode } : {}),
+        ...(queuedMessage.plannerProtection
+          ? { plannerProtection: queuedMessage.plannerProtection }
+          : {}),
         ...(queuedMessage.interactionMode
           ? { interactionMode: queuedMessage.interactionMode }
           : {}),
@@ -903,6 +908,38 @@ export function createThreadOutboxDelivery(): {
     nameUnsentMessages();
   });
 
+  function liveDeliveryAction(message: QueuedThreadMessage, resendLaunch = false) {
+    const inputs = appAtomRegistry.get(deliveryInputsAtom);
+    const thread = findThread(inputs.threads, message);
+    return resolveThreadOutboxDeliveryAction({
+      ...queuedPlannerSettings(
+        message,
+        inputs.serverConfigs.get(message.environmentId)?.providers,
+        message.creation ? undefined : thread,
+      ),
+      isCreation: !!message.creation,
+      threadExists: !!thread && !resendLaunch,
+      shellStatus: inputs.shellStatuses.get(message.environmentId) ?? "empty",
+      environmentConnected: inputs.connectedEnvironments.some(
+        (env) => env.environmentId === message.environmentId && env.connectionState === "connected",
+      ),
+    });
+  }
+
+  const readyToDispatch = Effect.fn("ThreadOutbox.readyToDispatch")(function* (
+    message: QueuedThreadMessage,
+    resend = false,
+  ) {
+    const action = liveDeliveryAction(message, resend);
+    if (action === "pause") {
+      const m = yield* Effect.promise(() => getMessages());
+      yield* restoreQueuedMessage(
+        message,
+        m(msg("Planning settings changed. Check the conversation and try again.")),
+      );
+    }
+    return action === "send";
+  });
   const sendQueuedMessage = Effect.fn("ThreadOutbox.sendQueuedMessage")(function* (
     queuedMessage: QueuedThreadMessage,
     thread: EnvironmentThreadShell,
@@ -961,28 +998,6 @@ export function createThreadOutboxDelivery(): {
       }
     }
 
-    if (settings.interactionMode !== thread.interactionMode) {
-      if (!hasAccess()) return;
-      const interactionResult = yield* deliveryCommand(threadEnvironment.setInteractionMode, {
-        environmentId: queuedMessage.environmentId,
-        input: {
-          commandId: settingsCommandId(queuedMessage, "interaction-mode"),
-          threadId: queuedMessage.threadId,
-          interactionMode: settings.interactionMode,
-          createdAt: queuedMessage.createdAt,
-        },
-      });
-      if (AsyncResult.isFailure(interactionResult)) {
-        const m = yield* Effect.promise(() => getMessages());
-        if (!hasAccess()) return;
-        const failure = reportCommandFailure(queuedMessage, interactionResult, "settings-sync", m);
-        if (failure?.action === "restore") {
-          return yield* restoreQueuedMessage(queuedMessage, failure.message);
-        }
-        return yield* retryDelivery;
-      }
-    }
-
     if (!hasAccess()) return;
     // Waiting on the shared upload is the one part of a send that may be cut short.
     const preparedExit = yield* Effect.exit(
@@ -1030,6 +1045,7 @@ export function createThreadOutboxDelivery(): {
       settings,
       currentConfig.providers,
     );
+    if (!(yield* readyToDispatch(persistedMessage))) return;
     if (queuedMessage.compactBeforeSend === true) {
       if (!hasAccess()) return;
       // Queued, since steering a running turn with a compaction is rejected.
@@ -1049,6 +1065,9 @@ export function createThreadOutboxDelivery(): {
           modelSelection: sendSettings.modelSelection,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
+          ...(queuedMessage.plannerProtection
+            ? { plannerProtection: queuedMessage.plannerProtection }
+            : {}),
           createdAt: queuedMessage.createdAt,
           dispatchMode: "queue",
           resendAfterSocketLoss: false,
@@ -1069,7 +1088,11 @@ export function createThreadOutboxDelivery(): {
           compactionFailure.blockedByBackgroundWork,
         );
       }
-      if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
+      if (
+        !isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision) ||
+        !(yield* readyToDispatch(persistedMessage))
+      )
+        return;
     }
     if (!hasAccess()) return;
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
@@ -1098,6 +1121,9 @@ export function createThreadOutboxDelivery(): {
         ),
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
+        ...(queuedMessage.plannerProtection
+          ? { plannerProtection: queuedMessage.plannerProtection }
+          : {}),
         createdAt: queuedMessage.createdAt,
         dispatchMode: queuedMessage.dispatchMode ?? "start",
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
@@ -1268,6 +1294,8 @@ export function createThreadOutboxDelivery(): {
         startFromOrigin: false,
       };
     }
+    if (!(yield* readyToDispatch(persistedMessage, launched?.revision === deliveryRevision)))
+      return;
     const launch = { revision: deliveryRevision, workspace };
     launchedCreations.set(persistedMessage.messageId, launch);
     const deliveryResult = yield* deliveryCommand(threadEnvironment.startTurn, {
@@ -1293,6 +1321,9 @@ export function createThreadOutboxDelivery(): {
           modelSelection: sendSettings.modelSelection,
           runtimeMode: sendSettings.runtimeMode,
           interactionMode: sendSettings.interactionMode,
+          ...(queuedMessage.plannerProtection
+            ? { plannerProtection: queuedMessage.plannerProtection }
+            : {}),
           workspaceMode: workspace.workspaceMode,
           branch: workspace.branch,
           worktreePath: workspace.worktreePath,
@@ -1448,6 +1479,11 @@ export function createThreadOutboxDelivery(): {
       creation !== undefined &&
       launchedCreations.get(messageId)?.revision === threadOutboxRevision(messageId);
     const deliveryAction = resolveThreadOutboxDeliveryAction({
+      ...queuedPlannerSettings(
+        nextQueuedMessage,
+        serverConfig?.providers,
+        creation ? undefined : thread,
+      ),
       isCreation: creation !== undefined,
       // A resend goes through the same gates as the first launch.
       threadExists: thread !== undefined && !resendLaunch,
@@ -1534,17 +1570,7 @@ export function createThreadOutboxDelivery(): {
       // An editor that took the message after confirmation owns it; that is not a failure.
       if (isEditingQueuedMessage(messageId)) return;
       if (deliveryAction === "send") {
-        const liveThread = findThread(
-          appAtomRegistry.get(environmentThreadShells.threadShellsAtom),
-          nextQueuedMessage,
-        );
-        const liveDeliveryAction = resolveThreadOutboxDeliveryAction({
-          isCreation: creation !== undefined,
-          threadExists: liveThread !== undefined && !resendLaunch,
-          shellStatus,
-          environmentConnected: environment?.connectionState === "connected",
-        });
-        if (liveDeliveryAction !== "send") return;
+        if (liveDeliveryAction(nextQueuedMessage, resendLaunch) !== "send") return;
       }
       if (deliveryAction === "remove") {
         if (creation !== undefined) {

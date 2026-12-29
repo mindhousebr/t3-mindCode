@@ -1,3 +1,4 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
@@ -1155,7 +1156,7 @@ function ThreadRouteContent(
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
-      interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
+      ...composer.planner,
       modelSelection: composer.modelSelection,
       messageId: MessageId.make(uuidv4()),
       createdAt: new Date().toISOString(),
@@ -1442,7 +1443,12 @@ function ThreadRouteContent(
           uploadedAttachments: setupMessage.attachments,
           modelSelection: selectedThread.modelSelection,
           runtimeMode: selectedThread.runtimeMode,
-          interactionMode: selectedThread.interactionMode,
+          ...plannerTurn(
+            selectedThread.interactionMode,
+            routeEnvironmentRuntime?.serverConfig?.providers,
+            selectedThread.modelSelection.instanceId,
+            selectedThread.runtime,
+          ),
           workspaceMode: "local",
           branch: null,
           worktreePath: null,
@@ -1686,6 +1692,13 @@ function ThreadRouteContent(
           )
         }
         canOperateThread={canOperateThread}
+        plannerProjection={
+          props.detailStatus === "live" &&
+          !environmentUnconfirmed &&
+          !composer.selectedThreadDetailBehindShell
+            ? selectedThreadDetail
+            : null
+        }
         selectedThread={selectedThreadWithDraftSettings ?? selectedThread}
         selectedThreadDetailRef={selectedThreadDetailRef}
         sideChats={activity?.kind === "side-chats" ? sideChats : pendingSideChats}

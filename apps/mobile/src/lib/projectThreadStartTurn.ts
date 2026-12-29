@@ -3,6 +3,7 @@ import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   deriveThreadTitleSeed,
@@ -29,6 +30,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly modelSelection: ModelSelection;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
   readonly workspaceMode: "local" | "worktree";
   readonly branch: string | null;
   readonly worktreePath: string | null;
@@ -63,6 +65,7 @@ export function buildProjectThreadStartTurnInput(
     titleSeed: title,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,
+    ...(spec.plannerProtection ? { plannerProtection: spec.plannerProtection } : {}),
     bootstrap: {
       createThread: {
         projectId: spec.projectId,

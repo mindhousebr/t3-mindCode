@@ -1,3 +1,4 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -12,10 +13,7 @@ import {
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS } from "@t3tools/contracts/chatAttachment";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
-import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
-  type RuntimeMode,
-} from "@t3tools/contracts/providerPolicy";
+import { type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { readEnvironmentScope } from "./session";
 import { useAtomValue } from "@effect/atom-react";
 import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-window";
@@ -403,8 +401,10 @@ export function useThreadComposerState(input: {
   );
   const pendingHandoff = useThreadStructureValue(selectedThreadDetailRef, selectPendingHandoff);
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
-  // Plan mode is not offered to users; every send runs in build mode.
-  const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
+  const interactionMode =
+    selectedThreadProjection?.projection.thread.interactionMode ??
+    selectedThread?.interactionMode ??
+    null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
     thread: selectedThreadShell,
     projection: selectedThreadProjection?.projection,
@@ -413,6 +413,12 @@ export function useThreadComposerState(input: {
   const selectedThreadRuntime = selectedThreadProjection
     ? detailRuntime
     : (selectedThreadShell?.runtime ?? null);
+  const planner = plannerTurn(
+    interactionMode ?? "default",
+    providers,
+    modelSelection?.instanceId,
+    selectedThreadRuntime,
+  );
   const selectActivityRun = useMemo(
     () => (structure: ThreadStructure | null) =>
       structure === null ? null : deriveThreadActivityRun(structure, providers),
@@ -887,6 +893,7 @@ export function useThreadComposerState(input: {
     const provider = serverConfig?.providers.find(
       (entry) => entry.instanceId === modelSelection.instanceId,
     );
+    if (planner.interactionMode === "plan" && !planner.plannerProtection) return null;
     const feedbackCommand =
       attachments.length === 0 && provider?.driver === "codex"
         ? parseCodexFeedbackCommand(text)
@@ -1002,7 +1009,7 @@ export function useThreadComposerState(input: {
       context: draft.context,
       modelSelection,
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...planner,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
         : followUpDispatchMode === null
@@ -1043,6 +1050,7 @@ export function useThreadComposerState(input: {
 
   // Side chats do not nest or start from subagents, and need a server that forks them.
   const sideChatUnavailableReason = (() => {
+    if (interactionMode === "plan") return resolve(msg("Choose one agent to plan a new idea."));
     const serverConfig = selectedEnvironmentRuntime?.serverConfig;
     if (selectedThreadShell?.lineage.sideChat === true)
       return resolve(msg("Side chats cannot start side chats."));
@@ -1111,7 +1119,12 @@ export function useThreadComposerState(input: {
       attachments: [],
       modelSelection,
       runtimeMode: thread.runtimeMode,
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...plannerTurn(
+        interactionMode ?? "default",
+        serverConfig?.providers,
+        modelSelection.instanceId,
+        selectedThreadRuntime,
+      ),
       createdAt: metadata.createdAt,
     });
     return messageId;
@@ -1188,6 +1201,7 @@ export function useThreadComposerState(input: {
     canSwitchThreadProvider,
     runtimeMode,
     interactionMode,
+    planner,
     activeThreadBusy,
     interruptibleRunId,
     onChangeDraftMessage,

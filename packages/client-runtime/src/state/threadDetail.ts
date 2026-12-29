@@ -745,6 +745,7 @@ export function makeCheckpointSummariesSelector() {
 
 /** @public */
 export function makePendingRequestsSelector() {
+  let previousMode: OrchestrationV2ThreadProjection["thread"]["interactionMode"] | undefined;
   let previousSourceRequests: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
   let previousSourceTurnItems: OrchestrationV2ThreadProjection["turnItems"] | null = null;
   let pendingRequests: OrchestrationV2ThreadProjection["runtimeRequests"] = [];
@@ -763,7 +764,9 @@ export function makePendingRequestsSelector() {
       value = null;
       return value;
     }
-    const sameRequests = projection.runtimeRequests === previousSourceRequests;
+    const modeChanged = projection.thread.interactionMode !== previousMode;
+    previousMode = projection.thread.interactionMode;
+    const sameRequests = !modeChanged && projection.runtimeRequests === previousSourceRequests;
     if (sameRequests && previous !== null) {
       if (pendingIds.size === 0 || projection.turnItems === previousSourceTurnItems) {
         previousSourceTurnItems = projection.turnItems;
@@ -796,11 +799,12 @@ export function makePendingRequestsSelector() {
         : projection.turnItems.filter((item) => isPendingRequestItem(item, pendingIds));
     if (
       previous === null ||
+      modeChanged ||
       !arrayElementsEqual(previous.runtimeRequests, pendingRequests) ||
       !arrayElementsEqual(previous.turnItems, turnItems)
     ) {
       previous = { runtimeRequests: pendingRequests, turnItems };
-      value = derivePendingThreadRequests(previous);
+      value = derivePendingThreadRequests(previous, previousMode);
     }
     return value;
   };

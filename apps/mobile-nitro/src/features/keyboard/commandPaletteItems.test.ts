@@ -1,3 +1,4 @@
+import { plannerKeyboardCommands } from "@t3tools/client-runtime/planner";
 import { describe, expect, it } from "@effect/vitest";
 
 import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems.ts";
@@ -9,6 +10,36 @@ import {
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 
 describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => {
+  it("planner shortcut honors the environment binding and yields to indent, menus and unfocused editors", () => {
+    const editor = {
+      focused: true,
+      menuOpen: false,
+      busy: false,
+      editingIndent: false,
+      empty: false,
+      draft: false,
+    };
+    expect(plannerKeyboardCommands([], editor)).toEqual(["togglePlanner"]);
+    const binding = {
+      command: "composer.togglePlanner",
+      shortcut: {
+        key: "p",
+        ctrlKey: false,
+        modKey: true,
+        metaKey: false,
+        shiftKey: true,
+        altKey: false,
+      },
+    } as const;
+    expect(plannerKeyboardCommands([binding], editor)).toEqual(["togglePlanner:ms:p"]);
+    for (const blocked of [
+      { menuOpen: true },
+      { busy: true },
+      { editingIndent: true },
+      { focused: false },
+    ])
+      expect(plannerKeyboardCommands([binding], { ...editor, ...blocked })).toEqual([]);
+  });
   const noop = () => {};
   const items: CommandPaletteItem[] = [
     { key: "settings", kind: "action", title: "Open settings", searchTerms: ["prefs"], run: noop },

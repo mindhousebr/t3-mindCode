@@ -1,3 +1,5 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { serverEnvironment } from "../../state/server.ts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeMcpAppHost,
@@ -411,10 +413,33 @@ export function McpAppFrame(props: {
         }
       },
       sendMessage: async (text) => {
+        const { environmentId, conversationThreadId: threadId } = latest.current.props;
+        const shell = appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+        );
+        const planner = plannerTurn(
+          shell?.interactionMode ?? "default",
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.providers,
+          shell?.modelSelection.instanceId,
+          shell?.runtime,
+        );
+        const prompt =
+          planner.interactionMode === "plan"
+            ? [
+                planner.plannerProtection === "read-only"
+                  ? mNow(msg("Read-only"))
+                  : mNow(
+                      msg(
+                        "The agent was told to wait for your approval, but can still change files.",
+                      ),
+                    ),
+                text,
+              ].join("\n\n")
+            : text;
         if (
           !(await confirm(
             mNow(msg`Send this message from ${{ server: app.server }}?`),
-            text,
+            prompt,
             mNow(msg({ context: "verb, sends the message" })`Send`),
           ))
         ) {
@@ -422,8 +447,9 @@ export function McpAppFrame(props: {
         }
         requireCurrentDocument();
         const result = await sendMessage({
-          environmentId: latest.current.props.environmentId,
-          threadId: latest.current.props.conversationThreadId,
+          environmentId,
+          threadId,
+          planner,
           text,
           followUp: "queue",
         });

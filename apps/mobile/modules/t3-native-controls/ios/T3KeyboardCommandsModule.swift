@@ -27,6 +27,13 @@ public final class T3KeyboardCommandsView: ExpoView {
   public override var inputView: UIView? { shortcutInputView }
 
   public override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(togglePlanner(_:)) {
+      guard let command = sender as? UIKeyCommand,
+        let id = command.propertyList as? String, enabledCommands.contains(id),
+        let input = window?.t3FirstResponder as? UITextView,
+        input.markedTextRange == nil, input.selectedRange.length == 0
+      else { return false }
+    }
     if action == #selector(openCommandPalette) || action == #selector(paletteNext) || action == #selector(palettePrevious) || action == #selector(paletteDismiss),
        let input = window?.t3FirstResponder as? UITextInput,
        input.markedTextRange != nil {
@@ -60,6 +67,22 @@ public final class T3KeyboardCommandsView: ExpoView {
       enabledCommand("toggleSidebar", input: "\\", modifiers: .command, action: #selector(handleToggleSidebar), title: "Toggle Sidebar"),
       enabledCommand("cycleHost", input: "h", modifiers: [.command, .shift], action: #selector(cycleHost), title: "Next Machine"),
     ].compactMap { $0 }
+
+    for id in enabledCommands where id.hasPrefix("togglePlanner") {
+      let parts = id.split(separator: ":")
+      let flags = parts.count == 3 ? String(parts[1]) : "s"
+      let key = parts.count == 3 ? String(parts[2]) : "tab"
+      let input = key == "tab" ? "\t" : key == "enter" ? "\r" : key
+      var modifiers: UIKeyModifierFlags = []
+      if flags.contains("m") || flags.contains("d") { modifiers.insert(.command) }
+      if flags.contains("c") { modifiers.insert(.control) }
+      if flags.contains("a") { modifiers.insert(.alternate) }
+      if flags.contains("s") { modifiers.insert(.shift) }
+      let shortcut = UIKeyCommand(title: "Planning", image: nil, action: #selector(togglePlanner(_:)),
+        input: input, modifierFlags: modifiers, propertyList: id)
+      shortcut.wantsPriorityOverSystemBehavior = true
+      commands.append(shortcut)
+    }
     if isPad {
       commands += (1...9).compactMap { index in
         enabledCommand(
@@ -75,7 +98,11 @@ public final class T3KeyboardCommandsView: ExpoView {
   }
 
   func setEnabledCommands(_ commands: [String]) {
-    enabledCommands = Set(commands)
+    let next = Set(commands)
+    if next != enabledCommands {
+      enabledCommands = next
+      UIMenuSystem.main.setNeedsRebuild()
+    }
     if isFirstResponder {
       resignFirstResponder()
     }
@@ -148,6 +175,10 @@ public final class T3KeyboardCommandsView: ExpoView {
     return command
   }
 
+  @objc private func togglePlanner(_ sender: UIKeyCommand) {
+    guard let id = sender.propertyList as? String, enabledCommands.contains(id) else { return }
+    emit(id)
+  }
   @objc private func newTask() { emit("newTask") }
   @objc private func openCommandPalette() { emit("commandPalette") }
   @objc private func paletteNext() { emit("paletteNext") }

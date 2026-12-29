@@ -177,7 +177,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -402,6 +402,30 @@ afterEach(() => {
 });
 
 describe("queued task operation access", () => {
+  it("pauses planning after an upload loses protection without sending or switching mode", async () => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(state.threadShells, [{ ...state.thread, interactionMode: "plan" }]);
+    const provider = state.config.providers[0]!;
+    const planner = { protection: "read-only" };
+    Object.assign(provider, { planner });
+    state.cleanups.push(() => Reflect.deleteProperty(provider, "planner"));
+    state.prepare.mockImplementationOnce(({ attachments }) => {
+      planner.protection = "advisory";
+      return Effect.succeed({
+        status: "ready",
+        attachments: [],
+        draftAttachments: attachments,
+        pendingAttachmentIds: [],
+      });
+    });
+    const queued = message({ interactionMode: "plan", plannerProtection: "read-only" });
+    await state.manager.enqueue(queued);
+    await runDrain();
+    expect(state.prepare).toHaveBeenCalledOnce();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.interaction).not.toHaveBeenCalled();
+    expect(state.draftText).toContain(queued.text);
+  });
   it("parks a connected read-only target, then delivers its unchanged queue after a grant", async () => {
     const queued = message();
     await state.manager.enqueue(queued);

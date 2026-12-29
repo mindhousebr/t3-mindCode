@@ -1,3 +1,4 @@
+import { getRegisteredHardwareKeyboardCommands } from "./hardwareKeyboardCommands.ts";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -401,7 +402,24 @@ function OpenCommandPaletteContent() {
 
   const items = useMemo((): CommandPaletteItem[] => {
     const runCommand = (cmd: HardwareKeyboardCommand) => paletteCommandRunner?.(cmd);
+    const registered = getRegisteredHardwareKeyboardCommands();
+    const planner = registered.has("exitPlanning")
+      ? "exitPlanning"
+      : registered.has("planIdea")
+        ? "planIdea"
+        : null;
     const actions: CommandPaletteItem[] = [
+      ...(planner
+        ? [
+            {
+              key: planner,
+              kind: "action" as const,
+              title: planner === "planIdea" ? m(msg("Plan a new idea")) : m(msg("Exit planning")),
+              searchTerms: ["plan", "idea"],
+              run: () => runCommand(planner),
+            },
+          ]
+        : []),
       {
         key: "newTask",
         kind: "action",

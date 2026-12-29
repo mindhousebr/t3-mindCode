@@ -1,3 +1,6 @@
+import { createContext, use } from "react";
+import { approvablePlanRef } from "@t3tools/client-runtime/planner";
+import type { PlannerReviewActions } from "@t3tools/client-runtime/planner-actions";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -5,7 +8,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { useMessages, useGT } from "gt-react-native";
 
 import { useRef, useState, type ReactNode } from "react";
@@ -18,12 +21,15 @@ import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { CopyTextButton } from "./CopyTextButton";
 
+export const PlannerReviewContext = createContext<PlannerReviewActions | null>(null);
 export function ProposedPlanCard(props: {
   readonly environmentId: EnvironmentId;
   readonly workspaceRoot: string | null | undefined;
-  readonly markdown: string;
+  readonly item: Parameters<typeof approvablePlanRef>[1];
   readonly renderMarkdown: (text: string) => ReactNode;
 }) {
+  const review = use(PlannerReviewContext);
+  const ref = review ? approvablePlanRef(review.projection, props.item, false, true) : null;
   const m = useMessages();
   const gt = useGT();
   const canWrite = useAtomValue(projectEnvironment.writeFile.permissionAtom(props.environmentId));
@@ -31,7 +37,7 @@ export function ProposedPlanCard(props: {
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
-  const contents = `${props.markdown.trimEnd()}\n`;
+  const contents = `${props.item.markdown.trimEnd()}\n`;
 
   const save = async (path: string) => {
     const relativePath = path.trim();
@@ -62,11 +68,17 @@ export function ProposedPlanCard(props: {
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
       <View className="flex-row items-center gap-2">
         <Text accessibilityRole="header" className="flex-1 font-t3-bold text-base text-foreground">
-          {proposedPlanTitle(props.markdown) ?? gt`Proposed plan`}
+          {gt`Proposed plan`}
         </Text>
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
       </View>
-      {props.renderMarkdown(stripDisplayedPlanMarkdown(props.markdown))}
+      {props.renderMarkdown(stripDisplayedPlanMarkdown(props.item.markdown))}
+      {review && ref ? (
+        <View className="gap-2">
+          <Button label={gt`Request changes`} tone="secondary" onPress={review.adjust} />
+          <Button label={gt`Approve and execute`} onPress={() => review.approve(ref)} />
+        </View>
+      ) : null}
       <View className="flex-row">
         <Button
           label={saving ? gt`Saving...` : gt`Save to workspace`}

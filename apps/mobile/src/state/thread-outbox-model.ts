@@ -17,9 +17,9 @@ import {
   ModelSelection,
   type ModelSelection as ModelSelectionType,
 } from "@t3tools/contracts/modelSelection";
+import { PlannerProtection } from "@t3tools/contracts/planner";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import {
-  DEFAULT_PROVIDER_INTERACTION_MODE,
   ProviderInteractionMode,
   RuntimeMode,
   type ProviderInteractionMode as ProviderInteractionModeType,
@@ -79,6 +79,7 @@ export const QueuedThreadMessageSchema = Schema.Struct({
   freshContext: Schema.optional(Schema.Boolean),
   runtimeMode: Schema.optional(RuntimeMode),
   interactionMode: Schema.optional(ProviderInteractionMode),
+  plannerProtection: Schema.optional(PlannerProtection),
   creation: Schema.optional(QueuedThreadCreationSchema),
   sourceDraftKey: Schema.optional(Schema.String),
   createdAt: IsoDateTime,
@@ -116,6 +117,7 @@ export interface QueuedThreadMessage {
   readonly modelSelection?: ModelSelectionType;
   readonly runtimeMode?: RuntimeModeType;
   readonly interactionMode?: ProviderInteractionModeType;
+  readonly plannerProtection?: PlannerProtection;
   /** Captured at enqueue because draining may occur long after the tap. */
   readonly dispatchMode?: ComposerDispatchMode;
   /** Sends "When you return"'s `/compact` ahead of the message, which queues behind it. */
@@ -132,16 +134,6 @@ export interface ThreadSettingsSnapshot {
   readonly modelSelection: ModelSelectionType;
   readonly runtimeMode: RuntimeModeType;
   readonly interactionMode: ProviderInteractionModeType;
-}
-
-// Providers without a Build/Plan toggle always run in build mode.
-function resolveProviderInteractionMode(
-  provider: Pick<ServerProvider, "showInteractionModeToggle"> | undefined,
-  interactionMode: ProviderInteractionModeType,
-): ProviderInteractionModeType {
-  return provider?.showInteractionModeToggle === false
-    ? DEFAULT_PROVIDER_INTERACTION_MODE
-    : interactionMode;
 }
 
 export function resolveQueuedThreadSettings(
@@ -165,10 +157,7 @@ export function resolveQueuedThreadSettings(
           )
         : withImplicitFastModeSelection(selection, providers),
     runtimeMode: message.runtimeMode ?? thread.runtimeMode,
-    interactionMode: resolveProviderInteractionMode(
-      provider,
-      message.interactionMode ?? thread.interactionMode,
-    ),
+    interactionMode: message.interactionMode ?? thread.interactionMode,
   };
 }
 
@@ -229,6 +218,12 @@ export function resolveThreadOutboxDispatchStep(input: {
   readonly fileAttachments: ReadonlyArray<{ readonly name: string; readonly sizeBytes: number }>;
   readonly serverConfig: { readonly maxFileUploadBytes: number | undefined } | null;
 }): ThreadOutboxDispatchStep {
+  if (input.deliveryAction === "pause") {
+    return {
+      step: "restore",
+      reason: (m) => m(msg("Planning settings changed. Check the conversation and try again.")),
+    };
+  }
   if (input.deliveryAction !== "send") {
     return { step: input.deliveryAction };
   }

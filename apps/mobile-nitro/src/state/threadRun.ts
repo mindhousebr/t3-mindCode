@@ -1,3 +1,5 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { serverEnvironment } from "./server.ts";
 import { useAtomValue } from "@effect/atom-react";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import {
@@ -203,7 +205,12 @@ export async function resumeThreadRun(ref: ThreadRef, modelSelection: ModelSelec
     resumableRunId: deriveResumableRunId(projection, runtime),
     queueHeld: workflow?.isHeld === true,
     runtimeMode: projection.thread.runtimeMode,
-    interactionMode: projection.thread.interactionMode,
+    ...plannerTurn(
+      projection.thread.interactionMode,
+      appAtomRegistry.get(serverEnvironment.configValueAtom(ref.environmentId))?.providers,
+      (modelSelection ?? projection.thread.modelSelection).instanceId,
+      runtime,
+    ),
     modelSelection,
     messageId: MessageId.make(randomUUID()),
     createdAt: new Date().toISOString(),

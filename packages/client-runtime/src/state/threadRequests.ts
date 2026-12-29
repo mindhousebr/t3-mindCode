@@ -546,6 +546,7 @@ export function makeThreadRequestsResolvedAnnouncer(
 
 export function derivePendingThreadRequests(
   projection: Pick<ThreadStructure, "runtimeRequests" | "turnItems">,
+  mode: ThreadStructure["thread"]["interactionMode"] = "default",
 ): PendingThreadRequests {
   const approvals: ThreadPendingApproval[] = [];
   const userInputs: ThreadPendingUserInput[] = [];
@@ -562,8 +563,9 @@ export function derivePendingThreadRequests(
       userInputs.push({
         requestId: request.id,
         createdAt: DateTime.formatIso(request.createdAt),
-        questions: item.questions.map((question) => ({
+        questions: item.questions.map(({ initialAnswer, ...question }) => ({
           ...question,
+          ...(mode !== "plan" && initialAnswer !== undefined ? { initialAnswer } : {}),
           multiSelect: question.multiSelect ?? false,
         })),
         responseCapability,

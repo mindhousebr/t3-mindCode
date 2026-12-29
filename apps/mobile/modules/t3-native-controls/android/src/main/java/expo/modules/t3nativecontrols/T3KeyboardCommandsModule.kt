@@ -77,10 +77,33 @@ class T3KeyboardCommandsView(
     if (!hasWindowFocus) jumpModifier.release()
   }
 
-  private fun commandFor(event: KeyEvent): String? {
-    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0 || !event.isCtrlPressed) {
-      return null
+  private fun plannerCommand(event: KeyEvent): String? {
+    if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) return null
+    val key = when (event.keyCode) {
+      KeyEvent.KEYCODE_TAB -> "tab"
+      KeyEvent.KEYCODE_ENTER -> "enter"
+      in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z, in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ->
+        event.displayLabel.lowercaseChar().toString()
+      else -> return null
     }
+    val id = enabledCommands.firstOrNull { value ->
+      if (!value.startsWith("togglePlanner")) return@firstOrNull false
+      val parts = value.split(':')
+      val flags = parts.getOrNull(1) ?: "s"
+      (parts.getOrNull(2) ?: "tab") == key &&
+        event.isShiftPressed == ('s' in flags) && event.isAltPressed == ('a' in flags) &&
+        event.isMetaPressed == ('d' in flags) && event.isCtrlPressed == ('m' in flags || 'c' in flags)
+    } ?: return null
+    val editor = appContext.currentActivity?.currentFocus as? android.widget.EditText ?: return null
+    if (!editor.hasWindowFocus() || editor.selectionStart != editor.selectionEnd ||
+        android.view.inputmethod.BaseInputConnection.getComposingSpanStart(editor.editableText) >= 0) return null
+    return id
+  }
+
+  private fun commandFor(event: KeyEvent): String? {
+    if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return null
+    plannerCommand(event)?.let { return it }
+    if (!event.isCtrlPressed) return null
     return when {
       event.keyCode == KeyEvent.KEYCODE_C && event.isShiftPressed && !event.isAltPressed ->
         "copyThreadReference"

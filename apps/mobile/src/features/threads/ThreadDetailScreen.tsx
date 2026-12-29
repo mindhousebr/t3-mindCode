@@ -1,3 +1,10 @@
+import { MessageId } from "@t3tools/contracts/baseSchemas";
+import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { plannerPendingAtom, runPlannerAction } from "@t3tools/client-runtime/planner-actions";
+import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
+import type { PlannerRef } from "@t3tools/contracts/planner";
+import { uuidv4 } from "../../lib/uuid";
+import { PlannerReviewContext } from "./ProposedPlanCard";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -66,12 +73,7 @@ import {
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type {
-  EnvironmentId,
-  MessageId,
-  RuntimeRequestId,
-  RunId,
-} from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RuntimeRequestId, RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   isProviderNativeSubagentThread,
@@ -165,6 +167,7 @@ import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
+  updateComposerDraftSettings,
   getComposerDraftSnapshot,
   setFreshSessionPending,
   insertComposerCitation,
@@ -204,7 +207,7 @@ import { threadStreamHaptics } from "./threadStreamHaptics";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
-import { useEnvironmentScopeDenied } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScopeDenied } from "../../state/session";
 import type { PendingUserInputDraftAnswer } from "@t3tools/client-runtime/state/pending-user-input";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";
 import {
@@ -255,6 +258,7 @@ import {
 import { useComposerBottomInset } from "../../components/ComposerSurface";
 import {
   COMPOSER_COLLAPSED_CHROME,
+  PlannerBanner,
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
@@ -276,6 +280,7 @@ import { reviewPrompt } from "../app-store/reviewPrompt";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
 
 export interface ThreadDetailScreenProps {
+  readonly plannerProjection?: ThreadOutline | null;
   readonly draftMode?: {
     /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
     readonly content: (
@@ -672,6 +677,11 @@ function ThreadDetailBody(
   const columnMetrics = useNativeColumnLayoutMetrics();
   const nativeMetrics = usesNativeWorkspaceColumns ? columnMetrics : screenMetrics;
   const controlInsets = deriveBottomControlInsets(nativeMetrics);
+  const plannerRef = { environmentId: props.environmentId, threadId: props.selectedThread.id };
+  const permitted = useAtomValue(
+    orchestrationEnvironment.v2.dispatchCommand.permissionAtom(props.environmentId),
+  );
+  const plannerPending = useAtomValue(plannerPendingAtom(plannerRef));
   const selectedThreadKey = scopedThreadKey(props.environmentId, props.selectedThread.id);
   const childThreadInputs = useChildThreadInputs({
     environmentId: props.environmentId,
@@ -1914,6 +1924,79 @@ function ThreadDetailBody(
     onUseArtifactTemplate: handleUseArtifactTemplate,
   } satisfies Omit<ComponentProps<typeof ThreadFeed>, "feed">;
 
+  const planning = props.selectedThread.interactionMode === "plan";
+  const { plannerProtection } = plannerTurn(
+    "plan",
+    props.serverConfig?.providers,
+    props.selectedThread.modelSelection.instanceId,
+    props.selectedThread.runtime,
+  );
+  const projection = props.plannerProjection;
+  const running =
+    props.activeThreadBusy || props.activeWorkStartedAt !== null || props.isCompacting;
+  const disabled =
+    plannerPending ||
+    !!props.queuedRunEdit ||
+    !!props.draftMode?.interactionLocked ||
+    (props.draftMode
+      ? props.connectionStateLabel === "connected" && (!permitted || !props.canOperateThread)
+      : !permitted ||
+        !props.canOperateThread ||
+        props.connectionStateLabel !== "connected" ||
+        !projection ||
+        projection.thread.id !== plannerRef.threadId ||
+        props.queuedMessages.length > 0 ||
+        !!props.missingWorkspace ||
+        (composerSlotHidden && activeUserInputRequestId === null));
+  const changePlanner = async (approval?: PlannerRef) => {
+    if (disabled || (!planning && running)) return;
+    if ((!planning || approval) && !plannerProtection) {
+      Dialog.alert(gt`Choose an agent that supports proposed plans.`);
+      return;
+    }
+    if (props.draftMode) {
+      if (props.composerDraftKey)
+        updateComposerDraftSettings(
+          props.composerDraftKey,
+          planning
+            ? { interactionMode: undefined, plannerProtection: undefined }
+            : { interactionMode: "plan", plannerProtection },
+        );
+      composerEditorRef.current?.focus();
+      return;
+    }
+    if (
+      !projection ||
+      !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope) ||
+      !appAtomRegistry.get(
+        orchestrationEnvironment.v2.dispatchCommand.permissionAtom(props.environmentId),
+      )
+    )
+      return;
+    const result = await runPlannerAction(
+      appAtomRegistry,
+      threadEnvironment,
+      plannerRef,
+      approval
+        ? { kind: "approve", ref: approval, messageId: MessageId.make(uuidv4()) }
+        : planning
+          ? { kind: "exit", ref: projection.thread.plannerReview?.ref }
+          : { kind: "enter", protection: plannerProtection! },
+    );
+    if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      Dialog.alert(
+        approval ? gt`Could not approve the plan` : gt`Could not change planning mode`,
+        errorDisplayMessage(squashAtomCommandFailure(result), messages) ?? gt`Try again.`,
+      );
+    }
+  };
+  const planner = {
+    planning,
+    protection: plannerProtection,
+    disabled: disabled || (!planning && running),
+    pending: plannerPending,
+    toggle: () => void changePlanner(),
+  };
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
       <ThreadViewEffects threadRef={props.selectedThreadDetailRef} />
@@ -1954,14 +2037,26 @@ function ThreadDetailBody(
             <WorkspaceMutationIdProvider threadRef={props.selectedThreadDetailRef}>
               <ColumnWidth width={columnWidth}>
                 <McpServerIconsProvider environmentId={props.environmentId}>
-                  {props.selectedThreadFeed !== undefined ? (
-                    <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
-                  ) : (
-                    <ThreadTimelineFeed
-                      {...feedProps}
-                      pendingCreationMessage={props.pendingCreationMessage ?? null}
-                    />
-                  )}
+                  <PlannerReviewContext
+                    value={
+                      planning && projection && !disabled && !running && plannerProtection
+                        ? {
+                            projection,
+                            approve: (ref) => void changePlanner(ref),
+                            adjust: () => composerEditorRef.current?.focus(),
+                          }
+                        : null
+                    }
+                  >
+                    {props.selectedThreadFeed !== undefined ? (
+                      <ThreadFeed {...feedProps} feed={props.selectedThreadFeed} />
+                    ) : (
+                      <ThreadTimelineFeed
+                        {...feedProps}
+                        pendingCreationMessage={props.pendingCreationMessage ?? null}
+                      />
+                    )}
+                  </PlannerReviewContext>
                 </McpServerIconsProvider>
               </ColumnWidth>
             </WorkspaceMutationIdProvider>
@@ -2248,6 +2343,7 @@ function ThreadDetailBody(
                         ) : null}
                         {props.activePendingUserInput ? (
                           <PendingUserInputCard
+                            plannerBanner={planning ? <PlannerBanner planner={planner} /> : null}
                             environmentId={props.environmentId}
                             threadId={props.selectedThread.id}
                             workspaceRoot={props.threadCwd}
@@ -2324,6 +2420,7 @@ function ThreadDetailBody(
                   ) : (
                     <>
                       <ThreadComposer
+                        planner={planner}
                         isDraft={Boolean(props.draftMode)}
                         canOperateThread={props.canOperateThread}
                         reportedModelSelection={reportedModelSelection}

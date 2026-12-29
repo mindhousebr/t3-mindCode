@@ -1,3 +1,6 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { serverEnvironment } from "../../state/server";
+import { environmentThreadShells } from "../../state/threads";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -408,10 +411,33 @@ export function ThreadMcpApp(props: {
         }
       },
       sendMessage: async (text) => {
+        const { environmentId, conversationThreadId: threadId } = latest.current.props;
+        const shell = appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom({ environmentId, threadId }),
+        );
+        const planner = plannerTurn(
+          shell?.interactionMode ?? "default",
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.providers,
+          shell?.modelSelection.instanceId,
+          shell?.runtime,
+        );
+        const prompt =
+          planner.interactionMode === "plan"
+            ? [
+                planner.plannerProtection === "read-only"
+                  ? m(msg("Read-only"))
+                  : m(
+                      msg(
+                        "The agent was told to wait for your approval, but can still change files.",
+                      ),
+                    ),
+                text,
+              ].join("\n\n")
+            : text;
         if (
           !(await confirm(
             m(msg`Send this message from ${{ server: app.server }}?`),
-            text,
+            prompt,
             m(msg({ context: "verb, sends the message" })`Send`),
             m,
           ))
@@ -420,8 +446,9 @@ export function ThreadMcpApp(props: {
         }
         requireCurrentDocument();
         await enqueueThreadOutboxMessage({
-          environmentId: latest.current.props.environmentId,
-          threadId: latest.current.props.conversationThreadId,
+          environmentId,
+          threadId,
+          ...planner,
           messageId: MessageId.make(uuidv4()),
           commandId: CommandId.make(uuidv4()),
           text,

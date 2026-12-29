@@ -1,3 +1,11 @@
+import { useQueuedRunEdit } from "../../state/threadRun.ts";
+import { plannerTurn } from "@t3tools/client-runtime/planner";
+import { plannerPendingAtom, runPlannerAction } from "@t3tools/client-runtime/planner-actions";
+import type { PlannerRef } from "@t3tools/contracts/planner";
+import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
+import { alert } from "../../ui/uikit.ts";
+import { randomUUID } from "../../platform/native.ts";
+import { PlannerReviewContext } from "./Timeline.tsx";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { cutOffRun } from "@t3tools/client-runtime/state/thread-history-merge";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
@@ -65,7 +73,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import { resolveUserMessageGrouping } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, type RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
@@ -168,7 +176,12 @@ import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
-import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
+import {
+  Composer,
+  focusThreadComposer,
+  insertComposerCitation,
+  useComposerQuoteLocked,
+} from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
@@ -475,7 +488,10 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
     const timer = setTimeout(() => setShown(true), SYNCING_SHOW_DELAY_MS);
     return () => clearTimeout(timer);
   }, [checkingIn]);
-  return checkingIn && shown;
+  return {
+    syncingMessages: checkingIn && shown,
+    live: connected && !unconfirmed && status === "live",
+  };
 }
 
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
@@ -502,7 +518,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   useAtomMount(threadStreamHaptics(threadRef));
 
   const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
-  const syncingMessages = useSyncingMessages(threadRef, thread !== null);
+  const { syncingMessages, live } = useSyncingMessages(threadRef, thread !== null);
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
   const titleMenu = useThreadTitleMenu(environmentId, inspectorPreview ? null : shell);
   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
@@ -1371,6 +1387,65 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     ],
   );
 
+  const permitted = useAtomValue(
+    orchestrationEnvironment.v2.dispatchCommand.permissionAtom(environmentId),
+  );
+  const plannerPending = useAtomValue(plannerPendingAtom(threadRef));
+  const sent = useAtomValue(threadSendsInFlightAtom(scopedThreadKey(threadRef)));
+  const pick = useAtomValue(composerSettingsAtom(threadRef));
+  const planning = projection?.thread.interactionMode === "plan";
+  const { plannerProtection } = plannerTurn(
+    "plan",
+    providers,
+    (pick.modelSelection ?? projection?.thread.modelSelection)?.instanceId,
+    shell?.runtime,
+  );
+  const plannerBusy =
+    runControls.busy || activeWorkStartedAt !== null || runControls.queuedCount > 0;
+  const editingMessage = useQueuedRunEdit(threadRef);
+  const plannerDisabled =
+    editingMessage !== null ||
+    !hasComposer ||
+    !canOperate ||
+    !permitted ||
+    !live ||
+    !projection ||
+    !shell ||
+    shell.interactionMode !== projection.thread.interactionMode ||
+    plannerPending ||
+    sent > 0 ||
+    missingWorkspace !== null ||
+    (!planning && plannerBusy);
+  const changePlanner = async (approval?: PlannerRef) => {
+    if (
+      plannerDisabled ||
+      !projection ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !appAtomRegistry.get(
+        orchestrationEnvironment.v2.dispatchCommand.permissionAtom(environmentId),
+      )
+    )
+      return;
+    if ((!planning || approval) && !plannerProtection) {
+      alert(m(msg("Choose an agent that supports proposed plans.")), "");
+      return;
+    }
+    const result = await runPlannerAction(
+      appAtomRegistry,
+      threadEnvironment,
+      threadRef,
+      approval
+        ? { kind: "approve", ref: approval, messageId: MessageId.make(randomUUID()) }
+        : planning
+          ? { kind: "exit", ref: projection.thread.plannerReview?.ref }
+          : { kind: "enter", protection: plannerProtection! },
+    );
+    if (result?._tag === "Failure")
+      alert(
+        approval ? m(msg("Could not approve the plan")) : m(msg("Could not change planning mode")),
+        atomCommandFailureMessage(result, m),
+      );
+  };
   return (
     <ThreadInspectorPreviewContext.Provider
       value={canUseInspectorColumn ? openInspectorPreview : null}
@@ -1439,22 +1514,34 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 },
               })}
         />
-        <ThreadTimelinePane
-          threadRef={threadRef}
-          guestShare={guestShare}
-          shellPreparing={shell?.runtime?.status === "preparing"}
-          hasWorktree={shell?.worktreePath != null}
-          syncingMessages={syncingMessages}
-          latestRun={latestRun}
-          runlessWorkStartedAt={runlessWorkStartedAt}
-          activeWorkStartedAt={activeWorkStartedAt}
-          hasSubagents={hasSubagents}
-          cwd={cwd}
-          canQuoteBase={hasComposer && canOperate}
-          openAgents={openAgents}
-          contentSidesLeft={contentSides.left}
-          contentSidesRight={contentSides.right}
-        />
+        <PlannerReviewContext.Provider
+          value={
+            planning && projection && !plannerDisabled && !plannerBusy && plannerProtection
+              ? {
+                  projection,
+                  approve: (ref) => void changePlanner(ref),
+                  adjust: () => focusThreadComposer(threadRef),
+                }
+              : null
+          }
+        >
+          <ThreadTimelinePane
+            threadRef={threadRef}
+            guestShare={guestShare}
+            shellPreparing={shell?.runtime?.status === "preparing"}
+            hasWorktree={shell?.worktreePath != null}
+            syncingMessages={syncingMessages}
+            latestRun={latestRun}
+            runlessWorkStartedAt={runlessWorkStartedAt}
+            activeWorkStartedAt={activeWorkStartedAt}
+            hasSubagents={hasSubagents}
+            cwd={cwd}
+            canQuoteBase={hasComposer && canOperate}
+            openAgents={openAgents}
+            contentSidesLeft={contentSides.left}
+            contentSidesRight={contentSides.right}
+          />
+        </PlannerReviewContext.Provider>
         {inspectorPreview === undefined && serverBrowserEnabled ? (
           <ThreadBrowserFloat
             environmentId={environmentId}
@@ -1526,6 +1613,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             threadRef={threadRef}
             bottomInset={bottomInset}
             workspaceMissing={missingWorkspace !== null}
+            planner={{
+              planning,
+              protection: plannerProtection,
+              disabled: plannerDisabled,
+              pending: plannerPending,
+              toggle: () => void changePlanner(),
+            }}
             run={composerRun}
             accessory={composerAccessory}
           />

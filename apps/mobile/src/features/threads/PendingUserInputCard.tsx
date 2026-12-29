@@ -46,6 +46,7 @@ import {
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export interface PendingUserInputCardProps {
+  readonly plannerBanner?: React.ReactNode;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly workspaceRoot: string | null;
@@ -238,6 +239,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       className="overflow-hidden gap-2.5 rounded-[20px] border border-border bg-card-alt p-4"
       style={cardAnimatedStyle}
     >
+      {props.plannerBanner}
       <ScrollView
         bounces={false}
         className="min-h-0"
@@ -413,6 +415,7 @@ export function PendingUserInputCard(props: PendingUserInputCardProps) {
       style={Platform.OS === "android" ? androidBoundsStyle : undefined}
       onLayout={props.onLayout}
     >
+      {props.collapsed ? props.plannerBanner : null}
       {bar}
       <Animated.View
         pointerEvents={props.collapsed ? "none" : "box-none"}

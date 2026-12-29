@@ -6,6 +6,10 @@ import {
 
 export type HardwareKeyboardCommand =
   | ThreadJumpKeybindingCommand
+  | "togglePlanner"
+  | `togglePlanner:${string}:${string}`
+  | "planIdea"
+  | "exitPlanning"
   | "commandPalette"
   | "paletteNext"
   | "palettePrevious"

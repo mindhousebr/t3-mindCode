@@ -1,3 +1,10 @@
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands.ts";
+import { plannerKeyboardCommands } from "@t3tools/client-runtime/planner";
+import { composerEditingIndent } from "@t3tools/client-runtime/composer-editor/list-continuation";
+import { plannerTurn } from "@t3tools/client-runtime/planner";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
+import { Button } from "../../ui/Button.tsx";
+import { composerSettingsAtom } from "../../state/threads.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { createVoiceCall, type CallTarget } from "@t3tools/client-runtime/voice-call";
 import { MobileVoiceMedia, voicePage } from "@t3tools/client-runtime/mobile-voice-media";
@@ -739,6 +746,9 @@ const draftLoaders = new Map<
     readonly editor: RefObject<ComposerEditorHandle | null>;
   }
 >();
+export function focusThreadComposer(ref: ScopedThreadRef) {
+  draftLoaders.get(draftKeyOf(ref))?.editor.current?.focus();
+}
 const citationInserters = new Map<string, (citation: AssistantCitation) => boolean>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
@@ -791,6 +801,13 @@ export function insertComposerCitation(ref: ScopedThreadRef, citation: Assistant
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
 export const Composer = memo(function Composer(props: {
+  readonly planner?: {
+    planning: boolean;
+    protection: PlannerProtection | undefined;
+    disabled: boolean;
+    pending: boolean;
+    toggle: () => void;
+  };
   readonly threadRef: ScopedThreadRef;
   readonly bottomInset: number;
   /**
@@ -876,6 +893,8 @@ export const Composer = memo(function Composer(props: {
     };
   });
   const selection = useRef<Selection | null>(null);
+  const [editorFocused, setEditorFocused] = useState(false);
+  const [editingIndent, setEditingIndent] = useState(false);
   const trackedTrigger = useRef<{
     readonly draftKey: string;
     readonly snapshot: ComposerTriggerSnapshot;
@@ -967,6 +986,7 @@ export const Composer = memo(function Composer(props: {
 
   const track = (text: string, range: Selection | null) => {
     selection.current = range;
+    setEditingIndent(range === null || composerEditingIndent(text, range.start, range.end));
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
     const next = triggerAt(text, range, previous);
@@ -1371,8 +1391,60 @@ export const Composer = memo(function Composer(props: {
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);
   const workspaceBlocked = props.workspaceMissing === true && queuedEdit === null;
+  const settings = useAtomValue(composerSettingsAtom(props.threadRef));
+  const planning = props.planner?.planning ?? settings.interactionMode === "plan";
+  const protection = props.planner
+    ? props.planner.protection
+    : plannerTurn("plan", picks.config?.providers, picks.selection?.instanceId).plannerProtection;
+  const plannerDisabled =
+    (props.planner?.disabled ?? operateDenied) ||
+    sendInFlight ||
+    !canEdit ||
+    !!queuedEdit ||
+    dictating;
+  const togglePlanner = () => {
+    if (plannerDisabled || sendInFlightRef.current) return;
+    if (props.planner) {
+      props.planner.toggle();
+      return;
+    }
+    if (!planning && !protection) {
+      setError(m(msg("Choose an agent that supports proposed plans.")));
+      return;
+    }
+    appAtomRegistry.update(
+      composerSettingsAtom(props.threadRef),
+      ({ interactionMode: _mode, plannerProtection: _protection, ...rest }) =>
+        planning
+          ? rest
+          : {
+              ...rest,
+              interactionMode: "plan" as const,
+              ...(protection ? { plannerProtection: protection } : {}),
+            },
+    );
+    setError(null);
+    editor.current?.focus();
+  };
+  const plannerKey = plannerKeyboardCommands(picks.config?.keybindings, {
+    focused: editorFocused,
+    editingIndent,
+    menuOpen: trigger !== null,
+    busy: props.run?.controls.busy === true,
+    empty: draft.length === 0,
+    draft: !!props.onSend,
+  });
+  useHardwareKeyboardCommand(
+    plannerDisabled ? [] : [planning ? "exitPlanning" : "planIdea", ...plannerKey],
+    togglePlanner,
+  );
   const sendBlocked =
-    workspaceBlocked || attachmentBlock !== null || operateDenied || modelUnavailable;
+    props.planner?.pending ||
+    (planning && !protection) ||
+    workspaceBlocked ||
+    attachmentBlock !== null ||
+    operateDenied ||
+    modelUnavailable;
   const sendOpen = !sendBlocked && !importsPending && canEdit && !sendInFlight && !savingPaste;
   const canSend = hasContent && sendOpen && !dictating;
   // Send stops the microphone. Check the draft again once the recording or transcript lands.
@@ -1471,6 +1543,10 @@ export const Composer = memo(function Composer(props: {
       return;
     }
     const sideChat = threadCommand ? parseSideChatCommand(text) : null;
+    if (sideChat && planning) {
+      setError(m(msg("Choose one agent to plan a new idea.")));
+      return;
+    }
     if (sideChat) {
       if (local.sideChatUnavailableReason !== null) {
         void showAlert("Side chat not started", local.sideChatUnavailableReason);
@@ -1660,6 +1736,9 @@ export const Composer = memo(function Composer(props: {
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
+      planner: planning
+        ? { interactionMode: "plan", ...(protection ? { plannerProtection: protection } : {}) }
+        : { interactionMode: "default" },
       onSent: messageSent,
     });
     const failure =
@@ -2101,6 +2180,39 @@ export const Composer = memo(function Composer(props: {
     }),
     [expanded, hasCompactAttachments, editorHeight, rowPadding],
   );
+  const plannerBanner = planning ? (
+    <View layout={{ gap: 3, paddingHorizontal: 12 }}>
+      <View
+        layout={{
+          flexDirection: "row",
+          alignItems: "center",
+          justifyContent: "space-between",
+          flexWrap: "wrap",
+        }}
+      >
+        <Text fontSize={14} fontWeight="bold" color={theme.foreground}>
+          {m(msg("Planning"))}
+        </Text>
+        <Button
+          label={m(msg("Exit planning"))}
+          compact
+          tone="text"
+          disabled={plannerDisabled}
+          onPress={togglePlanner}
+        />
+      </View>
+      <Text fontSize={13} color={theme.foreground}>
+        {protection === "read-only"
+          ? m(msg("Read-only"))
+          : m(msg("The agent was told to wait for your approval, but can still change files."))}
+      </Text>
+      {!protection ? (
+        <Text fontSize={13} color={theme.foreground}>
+          {m(msg("Choose an agent that supports proposed plans."))}
+        </Text>
+      ) : null}
+    </View>
+  ) : null;
   return (
     <View
       ref={(view) => {
@@ -2132,10 +2244,12 @@ export const Composer = memo(function Composer(props: {
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
       {props.accessory}
+      {props.run?.userInput ? null : plannerBanner}
       {props.run?.userInput ? (
         <PendingUserInputCard
           key={props.run.userInput.requestId}
           threadRef={props.threadRef}
+          plannerBanner={plannerBanner}
           request={props.run.userInput}
           canOperate={canOperate}
           onStop={onStop}
@@ -2288,9 +2402,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
+                onFocusChange={(focused) => {
+                  setEditorFocused(focused);
+                  props.onFocusChange?.(focused);
+                }}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
@@ -2402,6 +2517,15 @@ export const Composer = memo(function Composer(props: {
           ) : null}
         </View>
       </ComposerSurface>
+      {!planning && !queuedEdit ? (
+        <Button
+          label={m(msg("Plan a new idea"))}
+          compact
+          tone="text"
+          disabled={plannerDisabled}
+          onPress={togglePlanner}
+        />
+      ) : null}
       {operateDenied ? (
         <Text fontSize={12} color={theme.muted} layout={{ paddingLeft: 16, paddingRight: 16 }}>
           {m(msg("This connection cannot control this task. You can still edit your draft."))}

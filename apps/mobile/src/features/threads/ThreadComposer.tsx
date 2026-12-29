@@ -1,3 +1,9 @@
+import { useIsFocused } from "@react-navigation/native";
+import { useAppActive } from "../../lib/appState";
+import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands";
+import { plannerKeyboardCommands } from "@t3tools/client-runtime/planner";
+import { composerEditingIndent } from "@t3tools/client-runtime/composer-editor/list-continuation";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -178,7 +184,39 @@ export const THREAD_COMPOSER_BOTTOM_GUTTER = COMPOSER_BOTTOM_GUTTER;
 
 const NO_MACHINES: ReadonlyArray<ComposerEnvironmentCandidate> = [];
 
+export function PlannerBanner({ planner }: { planner: ThreadComposerProps["planner"] }) {
+  const gt = useGT();
+  return (
+    <View className="gap-1 px-2 pb-1">
+      <View className="flex-row flex-wrap items-center justify-between">
+        <Text className="font-t3-bold text-foreground">{gt`Planning`}</Text>
+        <Button
+          tone="text"
+          label={gt`Exit planning`}
+          disabled={planner.disabled}
+          onPress={planner.toggle}
+        />
+      </View>
+      <Text className="text-sm text-foreground">
+        {planner.protection === "read-only"
+          ? gt`Read-only`
+          : gt`The agent was told to wait for your approval, but can still change files.`}
+      </Text>
+      {!planner.protection ? (
+        <Text className="text-sm text-foreground">{gt`Choose an agent that supports proposed plans.`}</Text>
+      ) : null}
+    </View>
+  );
+}
+
 export interface ThreadComposerProps {
+  readonly planner: {
+    planning: boolean;
+    protection: PlannerProtection | undefined;
+    disabled: boolean;
+    pending: boolean;
+    toggle: () => void;
+  };
   readonly isDraft?: boolean;
   readonly canOperateThread: boolean;
   readonly placeholder: string;
@@ -795,6 +833,28 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     composerMenu.trigger !== null &&
     composerMenu.trigger !== undefined &&
     (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request");
+  const screenFocused = useIsFocused();
+  const appActive = useAppActive();
+  const plannerAvailable =
+    screenFocused &&
+    appActive &&
+    (!props.hidden || props.planner.planning) &&
+    !props.planner.disabled &&
+    !isSubmissionLocked;
+  const plannerKey = plannerKeyboardCommands(props.serverConfig?.keybindings, {
+    focused: plannerAvailable && isFocused && !props.hidden,
+    editingIndent:
+      isFocused &&
+      composerEditingIndent(draftMessage, composerMenu.selection.start, composerMenu.selection.end),
+    menuOpen: showsCommandMenu || settingsSheetPresentation.keepsComposerExpanded,
+    busy: props.activeThreadBusy,
+    empty: draftMessage.length === 0,
+    draft: !!props.isDraft,
+  });
+  useHardwareKeyboardCommand(
+    plannerAvailable ? [props.planner.planning ? "exitPlanning" : "planIdea", ...plannerKey] : [],
+    props.planner.toggle,
+  );
   const dictationError =
     voiceInput.state.phase === "error" &&
     (!showsCommandMenu || voiceInput.state.errorCode !== "no-speech") ? (
@@ -843,6 +903,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
+    (props.planner.pending
+      ? gt`Updating planning mode`
+      : props.planner.planning && !props.planner.protection
+        ? gt`Choose an agent that supports proposed plans.`
+        : null) ??
     (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
@@ -1143,6 +1208,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
+        {props.planner.planning ? (
+          <PlannerBanner
+            planner={{ ...props.planner, disabled: props.planner.disabled || isSubmissionLocked }}
+          />
+        ) : null}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
             <Animated.View
@@ -1543,6 +1613,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
             </View>
           </View>
         </ComposerSurface>
+        {!props.planner.planning && !props.queuedEdit ? (
+          <Button
+            tone="text"
+            label={gt`Plan a new idea`}
+            disabled={props.planner.disabled || isSubmissionLocked}
+            onPress={props.planner.toggle}
+          />
+        ) : null}
 
         {props.connectionState === "connected" && operateDenied ? (
           <Text className="pt-2 text-xs text-foreground-muted">

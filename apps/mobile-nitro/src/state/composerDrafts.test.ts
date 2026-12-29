@@ -37,6 +37,7 @@ vi.mock("../platform/native.ts", () => ({
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
           "recovered:chat": savedNewChat("Typed since", "new"),
+          "planning:chat": { text: "Plan this", newChatPicks: original },
           "env:idle~queued-edit~run-1": {
             text: "Unsaved edit [notes.txt](t3-context://v1/file/att-1)",
           },
@@ -54,6 +55,7 @@ vi.mock("../platform/native.ts", () => ({
     removeCacheFiles,
   }),
 }));
+vi.mock("./server.ts", () => ({ serverEnvironment: {} }));
 vi.mock("./registry.ts", () => ({ appAtomRegistry: AtomRegistry.make() }));
 
 const savedNewChat = (text: string, id: string) => ({
@@ -75,6 +77,11 @@ const savedNewChat = (text: string, id: string) => ({
     ],
   },
 });
+const original = {
+  ...savedNewChat("Plan this", "spec").newChatPicks,
+  interactionMode: "plan",
+  plannerProtection: "read-only",
+};
 const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
 
 const {
@@ -89,6 +96,19 @@ const {
   setNewChatTarget,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
+
+it("planner keeps drafts when reconnect needs confirmation", async () => {
+  await waitForComposerDraftsLoaded();
+  const restored = readComposerDraft("planning:chat").newChatPicks!;
+  expect(restored.interactionMode).toBe("plan");
+  expect(restored.plannerProtection).toBe("read-only");
+  expect(restored.attachments).toEqual(original.attachments);
+  setComposerDraftText("planning:chat", "Plan this too");
+  await flushComposerDrafts();
+  expect(
+    JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts["planning:chat"].newChatPicks,
+  ).toEqual(original);
+});
 
 it("sends the renamed thread's record for a chip written before the rename", () => {
   const before = threadContextRecord(ref, "Old title");

@@ -13,7 +13,8 @@ import {
 } from "@t3tools/contracts/composerContext";
 import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
-import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { PlannerProtection } from "@t3tools/contracts/planner";
+import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
   mergeSavedDraftAttachments,
   readSavedDrafts,
@@ -59,6 +60,8 @@ const NewChat = Schema.Struct({
 const NewChatPicks = Schema.Struct({
   modelSelection: Schema.optionalKey(ModelSelection),
   runtimeMode: Schema.optionalKey(RuntimeMode),
+  interactionMode: Schema.optionalKey(ProviderInteractionMode),
+  plannerProtection: Schema.optionalKey(PlannerProtection),
   attachments: Schema.Array(SavedDraftAttachment),
 });
 

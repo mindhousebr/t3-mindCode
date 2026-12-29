@@ -1,3 +1,5 @@
+import { approvablePlanRef } from "@t3tools/client-runtime/planner";
+import type { PlannerReviewActions } from "@t3tools/client-runtime/planner-actions";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -63,7 +65,7 @@ import {
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import { stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -1840,18 +1842,23 @@ const WorkRow = memo(function WorkRow(props: {
   );
 });
 
-function ProposedPlan(props: { readonly planId: string; readonly markdown: string }) {
+export const PlannerReviewContext = createContext<PlannerReviewActions | null>(null);
+function ProposedPlan(props: {
+  readonly item: Parameters<typeof approvablePlanRef>[1] & { readonly id: string };
+}) {
+  const review = useContext(PlannerReviewContext);
+  const ref = review ? approvablePlanRef(review.projection, props.item, false, true) : null;
   const theme = useTheme();
   const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
-  const onCite = useCiteSelection(MessageId.make(props.planId));
+  const onCite = useCiteSelection(MessageId.make(props.item.id));
   const canWrite = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
   const inFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   const [lastPath, setLastPath] = useState("plan.md");
-  const contents = `${props.markdown.trimEnd()}\n`;
+  const contents = `${props.item.markdown.trimEnd()}\n`;
 
   const save = async (entered: string) => {
     const relativePath = entered.trim();
@@ -1891,7 +1898,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground} layout={{ flex: 1 }}>
-            {proposedPlanTitle(props.markdown) ?? m(msg("Proposed plan"))}
+            {m(msg("Proposed plan"))}
           </Text>
           <CopyButton text={contents} size={30} title={m(msg("Copy plan"))} />
           {canQuote ? (
@@ -1900,8 +1907,8 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
                 openQuoteAssistantMessageSheet({
                   environmentId: threadRef.environmentId,
                   threadId: threadRef.threadId,
-                  messageId: MessageId.make(props.planId),
-                  markdown: stripDisplayedPlanMarkdown(props.markdown),
+                  messageId: MessageId.make(props.item.id),
+                  markdown: stripDisplayedPlanMarkdown(props.item.markdown),
                   onCite: onQuote,
                 })
               }
@@ -1916,8 +1923,14 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           onCite={onCite}
-          text={stripDisplayedPlanMarkdown(props.markdown)}
+          text={stripDisplayedPlanMarkdown(props.item.markdown)}
         />
+        {review && ref ? (
+          <View layout={{ gap: 8 }}>
+            <Button label={m(msg("Request changes"))} tone="secondary" onPress={review.adjust} />
+            <Button label={m(msg("Approve and execute"))} onPress={() => review.approve(ref)} />
+          </View>
+        ) : null}
         <View layout={{ flexDirection: "row" }}>
           <Button
             label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
@@ -2080,8 +2093,7 @@ const ActivityGroup = memo(function ActivityGroup(props: {
       />
     );
   }
-  if (item.type === "proposed_plan")
-    return <ProposedPlan planId={item.id} markdown={item.markdown} />;
+  if (item.type === "proposed_plan") return <ProposedPlan item={item} />;
   if (item.type === "subagent") {
     return <Subagents entry={entry} />;
   }

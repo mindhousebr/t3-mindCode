@@ -1,3 +1,4 @@
+import { plannerTurn } from "@t3tools/client-runtime/planner";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -866,7 +867,11 @@ export function NewTaskFlowProvider(
         defaultRuntimeMode,
         managedPolicy,
       ),
-      interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...plannerTurn(
+        draft.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+        selectedEnvironmentServerConfig?.providers,
+        draftModelSelection.instanceId,
+      ),
       creation: {
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,

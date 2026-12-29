@@ -1,3 +1,4 @@
+import { getRegisteredHardwareKeyboardCommands } from "./hardwareKeyboardCommands";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -335,7 +336,24 @@ export function CommandPalette(props: {
     [search.matches],
   );
   const items = useMemo(() => {
+    const registered = getRegisteredHardwareKeyboardCommands();
+    const planner = registered.has("exitPlanning")
+      ? "exitPlanning"
+      : registered.has("planIdea")
+        ? "planIdea"
+        : null;
     const actions: CommandPaletteItem[] = [
+      ...(planner
+        ? [
+            {
+              key: planner,
+              kind: "action" as const,
+              title: planner === "planIdea" ? gt`Plan a new idea` : gt`Exit planning`,
+              searchTerms: ["plan", "idea"],
+              run: () => runCommand(planner),
+            },
+          ]
+        : []),
       {
         key: "newTask",
         kind: "action",

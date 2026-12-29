@@ -82,6 +82,9 @@ export function HardwareKeyboardCommandProvider() {
     if (paletteOpen) return PALETTE_HARDWARE_COMMANDS;
     const commands = new Set<HardwareKeyboardCommand>(getRegisteredHardwareKeyboardCommands());
     commands.add("commandPalette");
+    commands.delete("planIdea");
+    commands.delete("exitPlanning");
+
     commands.add("newTask");
     if (
       activeRoute.name !== "Chats" &&

@@ -32,7 +32,6 @@ const layerSnapshotLoader = Layer.mergeAll(
 
 // The sessions' config subscription options; the server config state reuses that subscription.
 const serverConfigOptions = {
-  omitKeybindings: true,
   sparseSettings: true,
   usageLimitSources: true,
   hostPressure: true,

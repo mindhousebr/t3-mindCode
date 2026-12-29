@@ -1,4 +1,13 @@
 import {
+  plannerTurn,
+  plannerSendNeedsConfirmation,
+  PlannerChangedError,
+  type PlannerTurn,
+} from "@t3tools/client-runtime/planner";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
+import * as Cause from "effect/Cause";
+import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -293,6 +302,8 @@ type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: Thr
 
 /** The composer's pending picks for a thread, as apps/mobile keeps them in its draft settings. */
 export type ComposerSettings = {
+  readonly interactionMode?: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
   readonly modelSelection?: ModelSelection;
   readonly runtimeMode?: RuntimeMode;
 };
@@ -410,6 +421,7 @@ export function sendMessage(
     readonly modelSelection?: ModelSelection | null;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
+    readonly planner?: PlannerTurn;
   },
 ) {
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
@@ -431,7 +443,22 @@ export function sendMessage(
           ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
         });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
-  const interactionMode = thread.projection.thread.interactionMode;
+  const currentPlanner = () => {
+    const shell = appAtomRegistry.get(environmentThreadShells.threadShellAtom(input));
+    const current =
+      appAtomRegistry.get(environmentThreadDetails.threadAtom(input))?.projection.thread ??
+      thread.projection.thread;
+    return plannerTurn(
+      current.interactionMode,
+      appAtomRegistry.get(serverEnvironment.configValueAtom(input.environmentId))?.providers,
+      (pick ?? current.modelSelection).instanceId,
+      shell?.runtime,
+    );
+  };
+  const planner = input.planner ?? { interactionMode: "default" as const };
+  const changed = () => Promise.resolve(AsyncResult.failure(Cause.fail(new PlannerChangedError())));
+  if (plannerSendNeedsConfirmation(planner, currentPlanner())) return changed();
+
   const compaction = input.compactFirst
     ? runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
         environmentId: input.environmentId,
@@ -446,41 +473,43 @@ export function sendMessage(
           },
           ...(modelSelection ? { modelSelection } : {}),
           runtimeMode,
-          interactionMode,
+          ...planner,
           dispatchMode: "queue",
           waitForSession: input.onSent !== undefined,
         },
       })
     : null;
   const send = () =>
-    runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
-      environmentId: input.environmentId,
-      input: {
-        threadId: input.threadId,
-        message: {
-          messageId: MessageId.make(randomUUID()),
-          role: "user",
-          text: restoreAttachmentOnlyBootstrapPrompt(
-            input.text,
-            (input.attachments ?? []).length > 0,
-          ),
-          attachments: input.attachments ?? [],
-          ...(input.context === undefined ? {} : { context: input.context }),
-        },
-        ...(modelSelection ? { modelSelection } : {}),
-        runtimeMode,
-        interactionMode,
-        dispatchMode,
-        ...(input.freshContext ? { freshContext: true } : {}),
-        ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
-      },
-    });
+    plannerSendNeedsConfirmation(planner, currentPlanner())
+      ? changed()
+      : runAtomCommand(appAtomRegistry, threadEnvironment.startTurn, {
+          environmentId: input.environmentId,
+          input: {
+            threadId: input.threadId,
+            message: {
+              messageId: MessageId.make(randomUUID()),
+              role: "user",
+              text: restoreAttachmentOnlyBootstrapPrompt(
+                input.text,
+                (input.attachments ?? []).length > 0,
+              ),
+              attachments: input.attachments ?? [],
+              ...(input.context === undefined ? {} : { context: input.context }),
+            },
+            ...(modelSelection ? { modelSelection } : {}),
+            runtimeMode,
+            ...planner,
+            dispatchMode,
+            ...(input.freshContext ? { freshContext: true } : {}),
+            ...(input.onSent ? { waitForSession: true, onSent: input.onSent } : {}),
+          },
+        });
   const inFlight = threadSendsInFlightAtom(scopedThreadKey(input));
   appAtomRegistry.update(inFlight, (count) => count + 1);
   return (
     compaction === null
       ? send()
-      : compaction.then((result) => (result._tag === "Success" ? send() : result))
+      : compaction.then(async (result) => (result._tag === "Success" ? await send() : result))
   )
     .then((result) => {
       if (result._tag === "Success" && pick !== undefined) {

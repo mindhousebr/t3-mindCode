@@ -366,6 +366,7 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
  * answer, collapsible to a bar so the thread stays readable while the user thinks.
  */
 export function PendingUserInputCard(props: {
+  readonly plannerBanner?: React.ReactNode;
   readonly threadRef: ScopedThreadRef;
   readonly request: ThreadPendingUserInput;
   readonly canOperate: boolean;
@@ -394,55 +395,61 @@ export function PendingUserInputCard(props: {
   if (collapsed) {
     const count = request.questions.length;
     return (
-      <View
-        layout={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}
-      >
+      <>
+        {props.plannerBanner}
         <View
-          layout={{ flexShrink: 1 }}
-          style={
-            isLiquidGlassSupported ? undefined : { background: theme.groupedCard, cornerRadius: 22 }
-          }
+          layout={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8 }}
         >
-          <GlassSurface
-            cornerRadius={22}
-            interactive
-            layout={{
-              height: 44,
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 8,
-              paddingLeft: 12,
-              paddingRight: 12,
-            }}
+          <View
+            layout={{ flexShrink: 1 }}
+            style={
+              isLiquidGlassSupported
+                ? undefined
+                : { background: theme.groupedCard, cornerRadius: 22 }
+            }
           >
-            <Text
-              fontSize={13}
-              fontWeight="medium"
-              color={theme.foreground}
-              layout={{ flexShrink: 1 }}
+            <GlassSurface
+              cornerRadius={22}
+              interactive
+              layout={{
+                height: 44,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                paddingLeft: 12,
+                paddingRight: 12,
+              }}
             >
-              {m(
-                msg`${plural({ count }, { one: gtPart`${{ count }} question`, other: gtPart`${{ count }} questions` })}`,
+              <Text
+                fontSize={13}
+                fontWeight="medium"
+                color={theme.foreground}
+                layout={{ flexShrink: 1 }}
+              >
+                {m(
+                  msg`${plural({ count }, { one: gtPart`${{ count }} question`, other: gtPart`${{ count }} questions` })}`,
+                )}
+              </Text>
+              <Icon name="chevron.up" size={12} color={theme.icon} />
+            </GlassSurface>
+            <MenuOverlay
+              items={[]}
+              onSelect={NOOP_SELECT}
+              accessibilityTitle={m(
+                msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
               )}
-            </Text>
-            <Icon name="chevron.up" size={12} color={theme.icon} />
-          </GlassSurface>
-          <MenuOverlay
-            items={[]}
-            onSelect={NOOP_SELECT}
-            accessibilityTitle={m(
-              msg`${plural({ count }, { one: gtPart`Expand user input, ${{ count }} question`, other: gtPart`Expand user input, ${{ count }} questions` })}`,
-            )}
-            onPress={() => setCollapsed(false)}
-          />
+              onPress={() => setCollapsed(false)}
+            />
+          </View>
+          {props.composerShowsStop ? null : stop}
         </View>
-        {props.composerShowsStop ? null : stop}
-      </View>
+      </>
     );
   }
 
   return (
     <ScreenBoundCard>
+      {props.plannerBanner}
       {canRespond ? null : (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(NO_LONGER_AVAILABLE)}
