@@ -237,6 +237,8 @@ function run(
 }
 
 export interface FakeThread {
+  readonly plannerReview?: OrchestrationV2ThreadProjection["thread"]["plannerReview"];
+  readonly plans?: OrchestrationV2ThreadProjection["plans"];
   /** Makes this a side chat of that thread. */
   readonly sideChatOf?: ThreadId;
   /** Makes this a subagent the provider started under that thread, which takes no messages. */
@@ -302,7 +304,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
     runtimeMode: "full-access",
-    interactionMode: "default",
+    interactionMode: thread.plannerReview ? "plan" : "default",
     branch: "main",
     worktreePath: null,
     activeProviderThreadId: thread.providerThreads?.[0]?.id ?? null,
@@ -360,6 +362,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
       modelSelection: shell.modelSelection,
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
+      ...(thread.plannerReview ? { plannerReview: thread.plannerReview } : {}),
       branch: shell.branch,
       worktreePath: shell.worktreePath,
       activeProviderThreadId: shell.activeProviderThreadId,
@@ -386,7 +389,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
     messages: [],
-    plans: [],
+    plans: [...(thread.plans ?? [])],
     turnItems: [...thread.items],
     checkpointScopes: [],
     checkpoints: [],

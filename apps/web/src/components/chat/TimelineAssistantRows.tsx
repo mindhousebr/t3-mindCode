@@ -25,6 +25,8 @@ import {
 } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
+import { approvablePlanRef } from "@t3tools/client-runtime/planner";
+import { PlannerReviewContext } from "./PlannerControls";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -413,10 +415,24 @@ export function ProposedPlanTimelineRow({
   row: Extract<TimelineRow, { kind: "proposed-plan" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const review = use(PlannerReviewContext);
+  const card = row.proposedPlan.item;
+  const ref =
+    review && card && card.markdown === row.proposedPlan.planMarkdown
+      ? approvablePlanRef(review.projection, card, false, true)
+      : null;
+  const actions =
+    review && ref
+      ? {
+          adjust: review.adjust,
+          approve: () => review.approve(ref),
+        }
+      : null;
 
   return (
     <div className="min-w-0 px-1 py-0.5">
       <ProposedPlanCard
+        actions={actions}
         planMarkdown={row.proposedPlan.planMarkdown}
         environmentId={ctx.activeThreadEnvironmentId}
         threadRef={ctx.threadRef ?? undefined}

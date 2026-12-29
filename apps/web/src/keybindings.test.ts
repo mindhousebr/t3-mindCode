@@ -1,4 +1,5 @@
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
+import { canTogglePlanner } from "@t3tools/client-runtime/planner";
 import {
   compileResolvedKeybindingsConfig,
   DEFAULT_RESOLVED_KEYBINDINGS,
@@ -39,6 +40,27 @@ function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
     ...overrides,
   };
 }
+
+it("planner only handles Shift+Tab in a free composer", () => {
+  const shiftTab = event({ key: "Tab", shiftKey: true });
+  const resolve = (composerFocus: boolean) =>
+    resolveShortcutCommand(shiftTab, DEFAULT_RESOLVED_KEYBINDINGS, {
+      context: { composerFocus, editableFocus: true },
+    });
+  expect(resolve(true)).toBe("composer.togglePlanner");
+  expect(resolve(false)).toBeNull();
+  const free = {
+    focused: true,
+    editingIndent: false,
+    menuOpen: false,
+    busy: false,
+    multiple: false,
+  };
+  expect(canTogglePlanner(free)).toBe(true);
+  for (const key of ["editingIndent", "menuOpen", "busy", "multiple"] as const)
+    expect(canTogglePlanner({ ...free, [key]: true })).toBe(false);
+  expect(canTogglePlanner({ ...free, focused: false })).toBe(false);
+});
 
 describe("terminal word navigation", () => {
   it.each(["Win32"])("leaves Ctrl+Arrow to the terminal encoder on %s", (platform) => {

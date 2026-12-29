@@ -153,8 +153,6 @@ export function createNewThreadHandler(router: AnyRouter) {
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =
       currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
-    const carrySourceDraft =
-      currentRouteTarget?.kind === "draft" ? getDraftSession(currentRouteTarget.draftId) : null;
     const carrySourceComposer = currentRouteTarget
       ? getComposerDraft(
           currentRouteTarget.kind === "server"
@@ -172,11 +170,6 @@ export function createNewThreadHandler(router: AnyRouter) {
       ? (carrySourceComposer?.modelSelectionByProvider[composerActiveProvider] ?? null)
       : null;
     const carryModelSelection = composerModelSelection ?? carrySourceShell?.modelSelection ?? null;
-    const carryInteractionMode =
-      carrySourceComposer?.interactionMode ??
-      carrySourceShell?.interactionMode ??
-      carrySourceDraft?.interactionMode ??
-      null;
     const project = projects.find(
       (candidate) =>
         candidate.id === projectRef.projectId &&
@@ -332,7 +325,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
-            ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+            interactionMode: "default",
           });
         }
         if (
@@ -359,7 +352,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             ...workspaceContext,
             ...environmentOverride,
             ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
-            ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+            interactionMode: "default",
             // Also takes the group's current name.
             ...(group ? { group } : {}),
           },
@@ -407,7 +400,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         threadId: latestActiveDraftThread.threadId,
         createdAt: latestActiveDraftThread.createdAt,
         runtimeMode: latestActiveDraftThread.runtimeMode,
-        interactionMode: latestActiveDraftThread.interactionMode,
+        interactionMode: "default",
         ...environmentOverride,
         ...pickExplicitWorkspaceOptions(options),
       });
@@ -436,7 +429,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           : {}),
         runtimeMode: defaultRuntimeMode,
         ...environmentOverride,
-        ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+        interactionMode: "default",
         ...(group ? { group } : {}),
       });
       applyStickyState(draftId);

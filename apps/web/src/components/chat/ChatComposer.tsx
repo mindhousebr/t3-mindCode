@@ -416,6 +416,9 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
+import { canTogglePlanner } from "@t3tools/client-runtime/planner";
+import { composerEditingIndent } from "@t3tools/client-runtime/composer-editor/list-continuation";
+import { PlannerBanner, type PlannerControls } from "./PlannerControls";
 import { ComposerControlsBar } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
@@ -428,6 +431,7 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
 }
 
 export interface ChatComposerHandle {
+  togglePlanner: (event?: KeyboardEvent) => boolean;
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
   addDroppedFiles: (files: File[]) => void;
@@ -524,6 +528,8 @@ export interface ChatComposerProps {
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
+  planner: PlannerControls;
+  plannerBelow: boolean;
   attachmentUploadsCapabilityKnown: boolean;
   supportsAttachmentUploads: boolean;
   supportsQuestionAttachments: boolean;
@@ -3506,6 +3512,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
+        planner={props.plannerBelow || props.planner.planning ? null : props.planner}
         environmentId={environmentId}
         workspaceCwd={gitCwd}
         routeKind={typeof composerDraftTarget === "string" ? "draft" : routeKind}
@@ -4649,9 +4656,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerBelongsToThread = (threadRef: ScopedThreadRef) =>
     threadRef.environmentId === environmentId && threadRef.threadId === activeThreadId;
 
+  const togglePlanner = useStableCallback((event?: KeyboardEvent) => {
+    const planner = props.planner;
+    if (event) {
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return false;
+      const selection = composerEditorRef.current?.readSelectionRange();
+      if (
+        !selection ||
+        !canTogglePlanner({
+          focused: getShortcutContext(event.target).composerFocus === true,
+          editingIndent: composerEditingIndent(promptRef.current, selection.start, selection.end),
+          menuOpen: composerMenuOpen || isStashMenuOpen || isComposerModelPickerOpen,
+          busy:
+            planner.busy ||
+            voiceInputActive ||
+            !!activePendingProgress ||
+            !!activePendingApproval ||
+            turnActive,
+          multiple: planner.multiple,
+        })
+      )
+        return false;
+      if (event.repeat) return true;
+    }
+    if (planner.busy) return false;
+    planner.toggle();
+    return true;
+  });
+
   useImperativeHandle(
     composerRef,
     () => ({
+      togglePlanner,
       focusAtEnd: () => {
         composerEditorRef.current?.focusAtEnd();
       },
@@ -4952,6 +4988,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       activeThread,
       activeThreadId,
       addComposerAttachments,
+      togglePlanner,
       stageComposerAttachments,
       fileStagingLimit,
       indirectUploadRoute,
@@ -5158,6 +5195,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
+          {props.planner.planning && <PlannerBanner planner={props.planner} />}
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
@@ -5165,6 +5203,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 {pendingUserInputs.length > 0 ? (
                   <FileLinkOpenerContext value={openFileLinkFromChat}>
                     <ComposerPendingUserInputPanel
+                      planning={props.planner.planning}
                       pendingUserInputs={pendingUserInputs}
                       cwd={gitCwd ?? undefined}
                       threadRef={routeThreadRef}

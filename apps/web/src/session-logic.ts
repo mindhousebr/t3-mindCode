@@ -687,6 +687,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     if (item.type === "proposed_plan") {
       const plan = planById.get(item.planId);
       const proposedPlan = {
+        item,
         id: item.planId,
         runId: item.runId,
         planMarkdown: item.markdown,

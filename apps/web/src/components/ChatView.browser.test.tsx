@@ -15,6 +15,8 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
+  PlanId,
   ProjectId,
   ProviderThreadId,
   RunId,
@@ -250,6 +252,131 @@ it("a first New worktree send reaches launch while Git status is pending", async
   launch.release();
   await expect.element(projectCheck).not.toBeInTheDocument();
   await expect.element(editor).toHaveTextContent("Start without waiting for status");
+});
+
+it("planner approves only the displayed revision and keeps unsent adjustments", async () => {
+  const history = threadWithHistory("thread-planner-card", 2);
+  const planId = PlanId.make("same-native-id");
+  const nodeId = NodeId.make("card");
+  const runId = history.runs[1]!.id;
+  const ref = { planId, revision: 2 };
+  const markdown = "# Export orders\n\nInclude the monthly total.";
+  const thread = {
+    ...history,
+    runs: history.runs.map((run) => ({ ...run, plannerProtection: "advisory" as const })),
+    items: history.items.map((item) =>
+      item.type === "assistant_message"
+        ? {
+            ...item,
+            type: "proposed_plan" as const,
+            planId,
+            nodeId,
+            markdown: item.runId === runId ? markdown : "# Superseded plan",
+          }
+        : item,
+    ),
+    plannerReview: { phase: "ready" as const, ref, runId },
+    plans: [
+      {
+        id: planId,
+        revision: ref.revision,
+        nodeId,
+        threadId: history.id,
+        projectId: PROJECT_ID,
+        runId,
+        kind: "proposed_plan" as const,
+        status: "active" as const,
+        markdown,
+      },
+    ],
+  };
+  using _environment = installFakeEnvironment([thread], {
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        planner: { route: "native", protection: "advisory", structuredQuestions: true },
+      },
+    ],
+    acceptCommands: true,
+    holdCommand: (command) => command.type === "planner.approve",
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText("Superseded plan")).toBeVisible();
+  const approve = page.getByRole("button", { name: "Approve and execute" });
+  await expect.element(approve).toHaveLength(1);
+  await userEvent.click(editor);
+  await insertText("What about tax?");
+  await page.getByRole("button", { name: "Request changes" }).click();
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toHaveTextContent("What about tax?");
+  await approve.click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands()).toContainEqual(
+      expect.objectContaining({ type: "planner.approve", threadId: history.id, ...ref }),
+    ),
+  );
+  await expect.element(approve).not.toBeInTheDocument();
+  expect(
+    dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+  ).toHaveLength(0);
+  await rejectPendingCommand("revision changed");
+  await expect.element(page.getByText("Could not approve the plan")).toBeVisible();
+  await expect.element(editor).toHaveTextContent("What about tax?");
+});
+
+it("planner keeps the draft through a rejected first send and exits without launching", async () => {
+  using _environment = installFakeEnvironment([], {
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        planner: { route: "native", protection: "advisory", structuredQuestions: true },
+      },
+    ],
+  });
+  const draftId = DraftId.make("draft-planner");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-planner"),
+      envMode: "local",
+    });
+  using launch = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  await using _app = await openApp(`/draft/${draftId}`);
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("Export orders");
+  await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+  await expect.element(page.getByText(/can still change files/)).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Export orders");
+  expect(launch.calls).toHaveLength(0);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  expect(launch.calls[0]).toMatchObject({ interactionMode: "plan", plannerProtection: "advisory" });
+  launch.release();
+  await expect.element(editor).toHaveTextContent("Export orders");
+  const workspace = Promise.withResolvers<{ envMode: "local"; startFromOrigin: boolean }>();
+  trackPendingWorkspaceDefault(
+    draftId,
+    scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID),
+    { envMode: "local", startFromOrigin: false },
+    workspace.promise,
+  );
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  useComposerDraftStore.getState().setDraftThreadContext(draftId, { interactionMode: "default" });
+  await expect.element(page.getByRole("button", { name: "Plan a new idea" })).toBeVisible();
+  workspace.resolve({ envMode: "local", startFromOrigin: false });
+  await expect.element(page.getByText(/^Draft changed while preparing this message/)).toBeVisible();
+  await expect.element(editor).toHaveTextContent("Export orders");
+  await page.getByRole("button", { name: "Plan a new idea" }).click();
+  await page.getByRole("button", { name: "Exit planning" }).click();
+  await expect.element(page.getByRole("button", { name: "Plan a new idea" })).toBeVisible();
+  expect(launch.calls).toHaveLength(1);
 });
 
 it("reports a first send that stopped because the user left, and keeps the draft", async () => {

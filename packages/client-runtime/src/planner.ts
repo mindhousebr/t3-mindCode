@@ -1,12 +1,37 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
 import type { PlannerProtection, PlannerRef, PlannerReview } from "@t3tools/contracts/planner";
+import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
+import { mustPausePlanner } from "@t3tools/shared/planner";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
 import { threadRunStatusIsActive, type ThreadOutline } from "./state/models.ts";
 
-export { mustPausePlanner } from "@t3tools/shared/planner";
+export { mustPausePlanner };
+
+export interface PlannerTurn {
+  readonly interactionMode: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
+}
+
+export function plannerSendNeedsConfirmation(before: PlannerTurn, now: PlannerTurn) {
+  return (
+    before.interactionMode !== now.interactionMode ||
+    (now.interactionMode === "plan" &&
+      (!now.plannerProtection || mustPausePlanner(before.plannerProtection, now.plannerProtection)))
+  );
+}
+
+export function canTogglePlanner(input: {
+  focused: boolean;
+  editingIndent: boolean;
+  menuOpen: boolean;
+  busy: boolean;
+  multiple: boolean;
+}): boolean {
+  return input.focused && !input.editingIndent && !input.menuOpen && !input.busy && !input.multiple;
+}
 
 export function isPlannerFailure(code: string | null | undefined) {
   return (

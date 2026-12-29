@@ -15,6 +15,7 @@ import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2PlanArtifact,
+  OrchestrationV2TurnItem,
   OrchestrationV2UserMessageInputIntent,
   OrchestrationV2LinkedSender,
 } from "@t3tools/contracts/orchestrationV2";
@@ -100,6 +101,7 @@ export interface ChatMessage {
 }
 
 export interface ProposedPlan {
+  readonly item?: Extract<OrchestrationV2TurnItem, { type: "proposed_plan" }>;
   readonly id: PlanId;
   readonly runId: RunId | null;
   readonly planMarkdown: string;

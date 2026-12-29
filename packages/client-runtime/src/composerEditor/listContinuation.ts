@@ -1,4 +1,4 @@
-import { nextCodeFence } from "@t3tools/shared/composerCodeFence";
+import { composerCodeBlockRanges, nextCodeFence } from "@t3tools/shared/composerCodeFence";
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 
 export interface ComposerListEdit {
@@ -536,6 +536,14 @@ function editSelectedLines(
       ? endLineStart
       : Math.max(endLineStart, endLineEnd - endFromLineEnd),
   };
+}
+
+export function composerEditingIndent(value: string, start: number, end: number): boolean {
+  return (
+    start !== end ||
+    parseListMarker(currentLine(value, start).text) !== null ||
+    composerCodeBlockRanges(value).some((range) => start >= range.start && start <= range.end)
+  );
 }
 
 export function listIndentForTab(

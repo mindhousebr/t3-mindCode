@@ -42,6 +42,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 
 export const ProposedPlanCard = memo(function ProposedPlanCard({
   planMarkdown,
+  actions,
   environmentId,
   threadRef,
   cwd,
@@ -50,6 +51,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   citationSource,
 }: {
   planMarkdown: string;
+  actions?: { adjust: () => void; approve: () => void } | null;
   environmentId: EnvironmentId;
   threadRef?: ScopedThreadRef | undefined;
   cwd: string | undefined;
@@ -186,8 +188,9 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
     <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
-          {}
+          <Badge variant="secondary">
+            {actions ? gt`Proposed plan` : gt({ context: "badge, noun" })`Plan`}
+          </Badge>
           <h3
             data-thread-find-text="true"
             className="truncate text-sm font-medium text-foreground"
@@ -273,6 +276,16 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
         ) : null}
       </div>
 
+      {actions ? (
+        <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-border/60 pt-3">
+          <Button type="button" variant="outline" size="sm" onClick={actions.adjust}>
+            <T>Request changes</T>
+          </Button>
+          <Button type="button" size="sm" onClick={actions.approve}>
+            <T>Approve and execute</T>
+          </Button>
+        </div>
+      ) : null}
       <Dialog
         open={isSaveDialogOpen}
         onOpenChange={(open) => {

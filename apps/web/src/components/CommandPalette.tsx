@@ -77,6 +77,7 @@ import {
   FolderPlusIcon,
   MessageSquareDashedIcon,
   LinkIcon,
+  LightbulbIcon,
   MessageSquareIcon,
   PaletteIcon,
   RotateCcwIcon,
@@ -1641,6 +1642,26 @@ function OpenCommandPaletteDialog(props: {
           ],
         },
       ],
+    });
+  }
+
+  const composer = useComposerHandleContext();
+  const canPlan = useEnvironmentScope(currentProjectEnvironmentId, AuthOrchestrationOperateScope);
+  if (activeCopyThreadOrDraft && canPlan) {
+    actionItems.push({
+      kind: "action",
+      value: "toggle-planner",
+      title:
+        activeCopyThreadOrDraft.interactionMode === "plan"
+          ? gt`Exit planning`
+          : gt`Plan a new idea`,
+      searchTerms: ["planning", "plan", "idea"],
+      icon: <LightbulbIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "composer.togglePlanner",
+      shortcutContext: { composerFocus: true },
+      run: async () => {
+        composer?.current?.togglePlanner();
+      },
     });
   }
 

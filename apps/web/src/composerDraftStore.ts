@@ -15,6 +15,7 @@ import {
 } from "./components/chat/pendingKeys";
 import {
   countPreparingComposerImages,
+  cancelHeldComposerSend,
   movePreparingComposerImagesToThread,
 } from "./components/chat/preparingComposerImages";
 import { base64Bytes } from "./lib/base64";
@@ -3260,6 +3261,12 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
           if (threadKey.length === 0) {
             return;
+          }
+          if (
+            options.interactionMode &&
+            options.interactionMode !== get().draftThreadsByThreadKey[threadKey]?.interactionMode
+          ) {
+            cancelHeldComposerSend(threadKey);
           }
           set((state) => {
             const existing = state.draftThreadsByThreadKey[threadKey];
