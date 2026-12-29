@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
+import { isPlannerFailure } from "../planner.ts";
 import {
   activeOrderKeyAt,
   sortActiveThreadsByOrderKey,
@@ -358,6 +359,7 @@ export function createInboxReturnTracker() {
             thread.pendingSubagentRequest != null ||
             (thread.pendingGuestMessageCount ?? 0) > 0 ||
             (thread.interactionMode === "plan" && thread.hasActionableProposedPlan) ||
+            isPlannerFailure(thread.runtime?.lastErrorCode) ||
             thread.runtime?.lastError != null ||
             thread.latestRun?.status === "failed";
           const moved =

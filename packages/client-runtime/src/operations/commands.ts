@@ -8,7 +8,6 @@ import {
   CheckpointScopeId,
   MessageId,
   type NodeId,
-  type PlanId,
   type ProjectId,
   type RunId,
   type RuntimeRequestId,
@@ -19,6 +18,7 @@ import {
 import type { ChatAttachment, UploadChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ThreadEnvMode } from "@t3tools/contracts/environment";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PlannerProtection, PlannerRef } from "@t3tools/contracts/planner";
 import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
@@ -51,6 +51,8 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { setBackgroundUse } from "../connection/backgroundUse.ts";
+import { PlannerChangedError } from "../planner.ts";
+import { threadRunStatusIsActive } from "../state/models.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   currentSession,
@@ -173,6 +175,16 @@ export interface SetThreadRuntimeModeInput extends ThreadCommandInput {
 
 export interface SetThreadInteractionModeInput extends ThreadCommandInput {
   readonly interactionMode: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
+  readonly plannerExit?: PlannerRef;
+}
+
+export interface ApprovePlanInput extends ThreadCommandInput, PlannerRef {
+  readonly messageId: MessageId;
+}
+
+export interface ExitPlannerInput extends ThreadCommandInput {
+  readonly plannerExit?: PlannerRef;
 }
 
 export interface SetThreadToolOverridesInput extends ThreadCommandInput {
@@ -234,7 +246,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
-  readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
+  readonly plannerProtection?: PlannerProtection;
   readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
   /** Start a new provider session; needs the server's `freshContext` capability. */
   readonly freshContext?: boolean;
@@ -907,6 +919,10 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
       interactionMode: input.interactionMode,
+      ...(input.plannerExit === undefined ? {} : { plannerExit: input.plannerExit }),
+      ...(input.plannerProtection === undefined
+        ? {}
+        : { plannerProtection: input.plannerProtection }),
     });
   },
 );
@@ -941,7 +957,22 @@ const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,
 ) {
+  const bootstrap = input.bootstrap?.createThread;
+  if (
+    (input.interactionMode === "plan") !== (input.plannerProtection !== undefined) ||
+    (bootstrap && bootstrap.interactionMode !== input.interactionMode)
+  )
+    return yield* new PlannerChangedError();
+  const planner =
+    input.plannerProtection === undefined ? {} : { plannerProtection: input.plannerProtection };
   if (input.waitForSession) yield* awaitSession();
+  // An exit on another device can overtake a draft. Check before releasing it or uploading files.
+  const planningThread =
+    input.interactionMode === "plan" && !bootstrap
+      ? (yield* getProjection(input.threadId, { fields: [] })).thread
+      : undefined;
+  if (planningThread && planningThread.interactionMode !== "plan")
+    return yield* new PlannerChangedError();
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
     input.threadId,
@@ -955,12 +986,12 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   );
   const resend = input.resendAfterSocketLoss ?? true;
   input.onSent?.();
-  const bootstrap = input.bootstrap?.createThread;
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
     const thread =
       bootstrap ??
+      planningThread ??
       (existingThread !== undefined && input.modelSelection !== undefined
         ? { ...existingThread, modelSelection: input.modelSelection }
         : (yield* getProjection(input.threadId, { fields: [] })).thread);
@@ -1005,6 +1036,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       modelSelection: input.modelSelection ?? thread.modelSelection,
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
+      ...planner,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
       initialMessage: {
@@ -1043,9 +1075,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         attachments,
         ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
         ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-        ...(input.sourceProposedPlan === undefined
-          ? {}
-          : { sourcePlanRef: input.sourceProposedPlan }),
+        ...planner,
         ...(input.freshContext ? { freshContext: true } : {}),
         dispatchMode: { type: "start_immediately" },
       },
@@ -1073,9 +1103,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       attachments,
       ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-      ...(input.sourceProposedPlan === undefined
-        ? {}
-        : { sourcePlanRef: input.sourceProposedPlan }),
+      ...planner,
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
       dispatchMode,
@@ -1223,6 +1251,52 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
     });
   },
 );
+
+export const approvePlan = Effect.fn("EnvironmentCommands.approvePlan")(function* (
+  input: ApprovePlanInput,
+) {
+  const commandId = yield* allocateCommandId(input);
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "planner.approve",
+      commandId,
+      threadId: input.threadId,
+      messageId: input.messageId,
+      planId: input.planId,
+      revision: input.revision,
+    }),
+  );
+});
+
+export const exitPlanner = Effect.fn("EnvironmentCommands.exitPlanner")(function* (
+  input: ExitPlannerInput,
+) {
+  const { threadId, plannerExit } = input;
+  const { thread, runtimeRequests, runs } = yield* getProjection(threadId, {
+    fields: ["runtimeRequests", "runs"],
+  });
+  const current = thread.plannerReview?.ref;
+  if (
+    thread.interactionMode !== "plan" ||
+    current?.planId !== plannerExit?.planId ||
+    current?.revision !== plannerExit?.revision
+  )
+    return yield* new PlannerChangedError();
+  for (const request of runtimeRequests) {
+    if (
+      request.kind === "user_input" &&
+      request.status === "pending" &&
+      request.responseCapability.type === "message"
+    ) {
+      yield* dismissThreadUserInput({ threadId, requestId: request.id });
+    }
+  }
+  const active = runs.findLast(
+    (run) => run.status !== "queued" && threadRunStatusIsActive(run.status),
+  );
+  if (active) yield* interruptThreadTurn({ threadId, runId: active.id });
+  return yield* setThreadInteractionMode({ ...input, interactionMode: "default" });
+});
 
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {

@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
 import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
@@ -9,6 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import { isTransportConnectionErrorMessage } from "../errors/transport.ts";
+import { isPlannerFailure, mustPausePlanner } from "../planner.ts";
 import { presentThreadShell, type EnvironmentThreadShell } from "./models.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
 import type { ThreadFamilyRead } from "./threadFamilies.ts";
@@ -19,33 +21,49 @@ export function threadOutboxRetryDelayMs(attempt: number): number {
   return Math.min(1_000 * 2 ** Math.max(0, attempt - 1), THREAD_OUTBOX_MAX_RETRY_DELAY_MS);
 }
 
-export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send";
+export type ThreadOutboxDeliveryAction = "wait" | "remove" | "send" | "pause";
 
 export function resolveThreadOutboxDeliveryAction(input: {
   readonly isCreation: boolean;
   readonly threadExists: boolean;
   readonly shellStatus: EnvironmentShellStatus;
   readonly environmentConnected: boolean;
+  readonly interactionMode?: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
+  readonly currentInteractionMode?: ProviderInteractionMode;
+  readonly effectiveProtection?: PlannerProtection;
+  readonly lastErrorCode?: string | null;
   /**
    * Set when the shell can leave idle subagent children out: absence alone is not deletion there,
    * only a settled family read without the row is.
    */
   readonly familyRead?: ThreadFamilyRead;
 }): ThreadOutboxDeliveryAction {
-  if (input.isCreation) {
-    if (input.threadExists) {
-      return "remove";
-    }
-    // Wait for live shells; an unsynchronized list can hide delivered creations and cause duplicate re-issuance.
-    return input.environmentConnected && input.shellStatus === "live" ? "send" : "wait";
-  }
-  if (!input.threadExists) {
+  if (input.isCreation && input.threadExists) return "remove";
+  const planning = input.interactionMode === "plan";
+  if (!input.isCreation && !input.threadExists) {
     return input.shellStatus === "live" &&
       (input.familyRead === undefined || input.familyRead === "settled")
       ? "remove"
       : "wait";
   }
-  return input.environmentConnected ? "send" : "wait";
+  if (!input.environmentConnected) return "wait";
+  // A cached shell may hide a delivered creation or an exit on another device.
+  if (
+    (input.isCreation || planning || input.currentInteractionMode === "plan") &&
+    input.shellStatus !== "live"
+  )
+    return "wait";
+  if (!input.isCreation && planning !== (input.currentInteractionMode === "plan")) return "pause";
+  if (
+    planning &&
+    (!input.plannerProtection ||
+      !input.effectiveProtection ||
+      mustPausePlanner(input.plannerProtection, input.effectiveProtection) ||
+      isPlannerFailure(input.lastErrorCode))
+  )
+    return "pause";
+  return "send";
 }
 
 function errorMessage(error: unknown): string | null {
@@ -63,6 +81,9 @@ export function shouldRetryThreadOutboxDelivery(error: unknown): boolean {
   if (typeof error === "object" && error !== null && "_tag" in error) {
     switch (error._tag) {
       case "OrchestrationDispatchCommandError":
+      case "OrchestrationV2DispatchCommandError":
+      case "OrchestrationV2ThreadLaunchError":
+      case "PlannerChangedError":
       case "EnvironmentAuthorizationError":
         return false;
       case "ConnectionTransientError":

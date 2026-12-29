@@ -7,7 +7,10 @@ import type {
 import type { AtomCommandResult } from "./runtime.ts";
 import type { EnvironmentId, MessageId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { PlannerProtection } from "@t3tools/contracts/planner";
 import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { PlannerChangedError } from "../planner.ts";
 
 type Command<Input, E> = (request: {
   readonly environmentId: EnvironmentId;
@@ -26,6 +29,7 @@ export async function resumeThread<E>(input: {
   readonly queueHeld: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly plannerProtection?: PlannerProtection;
   readonly modelSelection: ModelSelection | null;
   readonly messageId: MessageId;
   readonly createdAt: string;
@@ -33,9 +37,17 @@ export async function resumeThread<E>(input: {
   readonly setInteractionMode: Command<SetThreadInteractionModeInput, E>;
   readonly startTurn: Command<StartThreadTurnInput, E>;
   readonly resumeQueue: Command<ResumeThreadQueueInput, E>;
-}): Promise<AtomCommandResult<unknown, E>> {
+}): Promise<AtomCommandResult<unknown, E | PlannerChangedError>> {
   const { thread, runtimeMode, interactionMode, createdAt } = input;
   const environmentId = thread.environmentId;
+  if (
+    (thread.interactionMode !== interactionMode &&
+      (thread.interactionMode === "plan" || input.resumableRunId === null)) ||
+    (interactionMode === "plan") !== (input.plannerProtection !== undefined)
+  )
+    return AsyncResult.fail(new PlannerChangedError());
+  const planner =
+    input.plannerProtection === undefined ? {} : { plannerProtection: input.plannerProtection };
   // The server holds the queue behind a stopped or usage-limited run until that run is continued.
   if (input.resumableRunId !== null) {
     // A turn on an existing thread runs with the thread's saved modes, not the turn's.
@@ -49,7 +61,7 @@ export async function resumeThread<E>(input: {
     if (interactionMode !== thread.interactionMode) {
       const saved = await input.setInteractionMode({
         environmentId,
-        input: { threadId: thread.id, interactionMode, createdAt },
+        input: { threadId: thread.id, interactionMode, createdAt, ...planner },
       });
       if (saved._tag === "Failure") return saved;
     }
@@ -68,6 +80,7 @@ export async function resumeThread<E>(input: {
         },
         runtimeMode,
         interactionMode,
+        ...planner,
         dispatchMode: "start",
       },
     });

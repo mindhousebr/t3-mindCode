@@ -4,6 +4,11 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resumeThread } from "./resumeThread.ts";
+import { plannerProtectionFor } from "../planner.ts";
+import {
+  resolveThreadOutboxDeliveryAction,
+  shouldRetryThreadOutboxDelivery,
+} from "./threadOutbox.ts";
 
 const runId = RunId.make("run-limited");
 const failure = AsyncResult.failure(Cause.fail(new Error("not connected")));
@@ -57,12 +62,13 @@ describe("resumeThread", () => {
     expect(calls.map((call) => call.command)).toEqual(["startTurn"]);
   });
 
-  it("saves changed modes to the thread before continuing", async () => {
+  it("planner resumes without losing plan mode", async () => {
     const { calls, base } = setup();
     await resumeThread({
       ...base,
       runtimeMode: "approval-required",
       interactionMode: "plan",
+      plannerProtection: "advisory",
       resumableRunId: runId,
       queueHeld: false,
     });
@@ -72,6 +78,73 @@ describe("resumeThread", () => {
       "setInteractionMode",
       "startTurn",
     ]);
+    expect(calls[1]?.input).toMatchObject({
+      interactionMode: "plan",
+      plannerProtection: "advisory",
+    });
+    expect(calls[2]?.input).toMatchObject({
+      interactionMode: "plan",
+      plannerProtection: "advisory",
+      manualContinuationOfRunId: runId,
+    });
+
+    const delivery = {
+      isCreation: false,
+      threadExists: true,
+      environmentConnected: true,
+      shellStatus: "live",
+      interactionMode: "plan",
+      currentInteractionMode: "plan",
+      plannerProtection: "read-only",
+      effectiveProtection: "advisory",
+    } as const;
+    expect(resolveThreadOutboxDeliveryAction(delivery)).toBe("pause");
+    expect(
+      resolveThreadOutboxDeliveryAction({ ...delivery, isCreation: true, threadExists: false }),
+    ).toBe("pause");
+    const acknowledged = { ...delivery, plannerProtection: "advisory" } as const;
+    expect(resolveThreadOutboxDeliveryAction(acknowledged)).toBe("send");
+    expect(
+      resolveThreadOutboxDeliveryAction({ ...acknowledged, currentInteractionMode: "default" }),
+    ).toBe("pause");
+    expect(resolveThreadOutboxDeliveryAction({ ...acknowledged, shellStatus: "empty" })).toBe(
+      "wait",
+    );
+    expect(
+      resolveThreadOutboxDeliveryAction({ ...acknowledged, lastErrorCode: "planner-unavailable" }),
+    ).toBe("pause");
+    expect(
+      shouldRetryThreadOutboxDelivery({
+        _tag: "OrchestrationV2DispatchCommandError",
+        message: "socket closed",
+      }),
+    ).toBe(false);
+    const provider = {
+      planner: { route: "native", structuredQuestions: true, protection: "read-only" },
+    } as const;
+    expect(plannerProtectionFor(provider)).toBe("read-only");
+    expect(plannerProtectionFor(provider, "planner-warning-required")).toBe("advisory");
+    expect(plannerProtectionFor(provider, "planner-mode-changed")).toBe("advisory");
+    expect(plannerProtectionFor(provider, "planner-unavailable")).toBeUndefined();
+    expect(plannerProtectionFor(undefined)).toBeUndefined();
+    const stale = setup();
+    const result = await resumeThread({
+      ...stale.base,
+      thread: { ...base.thread, interactionMode: "plan" },
+      resumableRunId: runId,
+      queueHeld: true,
+    });
+    expect(result._tag).toBe("Failure");
+    expect(stale.calls).toEqual([]);
+    const queueOnly = await resumeThread({
+      ...stale.base,
+      interactionMode: "plan",
+      plannerProtection: "advisory",
+      resumableRunId: null,
+      queueHeld: true,
+    });
+    expect(queueOnly._tag).toBe("Failure");
+    expect(stale.calls).toEqual([]);
   });
 
   it("resumes a held queue directly when no run needs continuing", async () => {

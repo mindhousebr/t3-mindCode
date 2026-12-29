@@ -100,6 +100,13 @@ describe("createInboxReturnTracker", () => {
 
   it.each([
     { hasPendingApprovals: true },
+    {
+      runtime: {
+        ...thread("a", true).runtime!,
+        status: "failed" as const,
+        lastErrorCode: "planner-warning-required",
+      },
+    },
     { runtime: thread("a", true).runtime, pendingGuestMessageCount: 1 },
     { pinnedAt: "2026-06-01T00:00:01Z" },
   ])("ends a grace immediately for attention or manual placement: %j", (change) => {

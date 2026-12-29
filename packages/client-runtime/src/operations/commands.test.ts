@@ -6,10 +6,12 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  PlanId,
   ProjectId,
   ProviderSessionId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -64,7 +66,10 @@ import {
   v2ThreadId,
 } from "../state/orchestrationV2TestFixtures.ts";
 import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
+import { canApprovePlan, mustPausePlanner, approvablePlanRef } from "../planner.ts";
 import {
+  approvePlan,
+  exitPlanner,
   confirmSideChatTurn,
   forkSideChat,
   interruptThreadTurn,
@@ -174,6 +179,254 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
 });
 
 describe("V2 environment commands", () => {
+  it.effect(
+    "planner approves the original card after an explanation, and dismisses or interrupts before exit",
+    () =>
+      Effect.gen(function* () {
+        const ref = { planId: PlanId.make("proposal"), revision: 1 };
+        const nodeId = NodeId.make("root");
+        const run = {
+          id: RunId.make("proposal"),
+          threadId: v2ThreadId,
+          ordinal: 1,
+          providerInstanceId: v2Projection.thread.providerInstanceId,
+          modelSelection: v2Projection.thread.modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make("idea"),
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: v2Now,
+          startedAt: v2Now,
+          completedAt: v2Now,
+          checkpointId: null,
+          contextHandoffId: null,
+          plannerProtection: "advisory",
+        } as const;
+        const explanation = { ...run, id: RunId.make("explanation"), ordinal: 2 };
+        const plan = {
+          kind: "proposed_plan",
+          id: ref.planId,
+          revision: 1,
+          projectId: v2Projection.thread.projectId,
+          threadId: v2ThreadId,
+          runId: run.id,
+          nodeId,
+          status: "active",
+          detailInTurnItem: true,
+          markdown: "",
+        } as const;
+        const card = {
+          type: "proposed_plan",
+          planId: ref.planId,
+          threadId: v2ThreadId,
+          runId: run.id,
+          nodeId,
+          parentItemId: null,
+          status: "completed",
+          markdown: "Scope",
+          streaming: false,
+        } as const;
+        const projection = {
+          ...v2Projection,
+          thread: {
+            ...v2Projection.thread,
+            interactionMode: "plan",
+            plannerReview: { phase: "ready", ref, runId: explanation.id },
+          },
+          runs: [run, explanation],
+          plans: [plan],
+        } as const;
+        expect(approvablePlanRef(projection, card, false, true)).toEqual(ref);
+        expect(
+          approvablePlanRef(projection, { ...card, runId: explanation.id }, false, true),
+        ).toBeNull();
+        expect(
+          approvablePlanRef(
+            { ...projection, plans: [{ ...plan, projectId: ProjectId.make("other") }] },
+            card,
+            false,
+            true,
+          ),
+        ).toBeNull();
+        const requestId = RuntimeRequestId.make("question");
+        const pending = {
+          ...projection,
+          runtimeRequests: [
+            {
+              id: requestId,
+              nodeId,
+              providerTurnId: null,
+              nativeRequestRef: null,
+              kind: "user_input",
+              status: "pending",
+              responseCapability: { type: "message" },
+              createdAt: v2Now,
+              resolvedAt: null,
+            },
+          ],
+        } as const;
+        expect(approvablePlanRef(pending, card, false, true)).toBeNull();
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [], projection: pending });
+        yield* exitPlanner({ threadId: v2ThreadId, plannerExit: ref }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        );
+        const active = yield* makeSupervisor({
+          commands,
+          projects: [],
+          projection: {
+            ...projection,
+            thread: { ...projection.thread, plannerReview: { phase: "reviewing", ref } },
+            runs: [run, { ...explanation, status: "waiting", completedAt: null }],
+          },
+        });
+        yield* exitPlanner({ threadId: v2ThreadId, plannerExit: ref }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, active),
+        );
+        expect(commands).toMatchObject([
+          { type: "thread.user-input.dismiss", requestId },
+          { type: "thread.interaction-mode.set", interactionMode: "default", plannerExit: ref },
+          { type: "run.interrupt", runId: explanation.id, holdQueue: true },
+          { type: "thread.interaction-mode.set", interactionMode: "default", plannerExit: ref },
+        ]);
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
+  it.effect(
+    "planner preserves the mode across reconnect and never approves via a normal send",
+    () =>
+      Effect.gen(function* () {
+        const sent: OrchestrationV2Command[] = [];
+        let seed = 0;
+        const random = SecureRandom.make((size) => new Uint8Array(size).fill(++seed));
+        const supervisor = yield* makeSupervisor({ commands: sent, projects: [] });
+        const healthy = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const client = {
+          ...healthy.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+            Effect.gen(function* () {
+              sent.push(command);
+              yield* SubscriptionRef.set(supervisor.session, Option.some(healthy));
+              return yield* Effect.failCause(Cause.interrupt());
+            }),
+        } as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(supervisor.session, Option.some({ ...healthy, client }));
+        const ref = { planId: PlanId.make("plan"), revision: 2 };
+        const review = { phase: "ready", ref } as const;
+        expect(mustPausePlanner("read-only", "advisory")).toBe(true);
+        expect(canApprovePlan({ phase: "reviewing", ref }, ref, false, true)).toBe(false);
+        expect(canApprovePlan(review, { ...ref, revision: 1 }, false, true)).toBe(false);
+        expect(canApprovePlan(review, ref, true, true)).toBe(false);
+        expect(canApprovePlan(review, ref, false, false)).toBe(false);
+        expect(canApprovePlan(review, ref, false, true)).toBe(true);
+        const messageId = MessageId.make("approve");
+        const submit = (id: MessageId) =>
+          approvePlan({ threadId: v2ThreadId, messageId: id, ...ref }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.provideService(SecureRandom.SecureRandom, random),
+          );
+        yield* submit(messageId);
+        expect(sent.map((c) => c.type)).toEqual(["planner.approve", "planner.approve"]);
+        expect(sent[0]?.commandId).toBe(sent[1]?.commandId);
+        expect(sent[1]).toEqual({
+          type: "planner.approve",
+          threadId: v2ThreadId,
+          ...ref,
+          messageId,
+          commandId: expect.any(String),
+        });
+        const refused = {
+          ...healthy.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) => {
+            sent.push(command);
+            return Effect.fail(new Refused());
+          },
+        } as unknown as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(
+          supervisor.session,
+          Option.some({ ...healthy, client: refused }),
+        );
+        expect(Exit.isFailure(yield* Effect.exit(submit(MessageId.make("refused"))))).toBe(true);
+        yield* SubscriptionRef.set(supervisor.session, Option.some(healthy));
+        yield* submit(MessageId.make("retry"));
+        expect(sent).toHaveLength(4);
+        expect(sent[2]?.commandId).not.toBe(sent[3]?.commandId);
+      }),
+  );
+
+  it.effect(
+    "planner sends only with the displayed protection for launches and both dispatch paths",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const launches: OrchestrationV2ThreadLaunchInput[] = [];
+        const projection = {
+          ...v2Projection,
+          thread: { ...v2Projection.thread, interactionMode: "plan" },
+        } as const;
+        const supervisor = yield* makeSupervisor({ commands, projects: [], launches, projection });
+        const input = {
+          threadId: v2ThreadId,
+          interactionMode: "plan",
+          runtimeMode: "full-access",
+          modelSelection: v2Projection.thread.modelSelection,
+          message: {
+            messageId: MessageId.make("idea"),
+            text: "sim",
+            role: "user",
+            attachments: [],
+          },
+        } as const;
+        const provide = Effect.provideService(
+          EnvironmentSupervisor.EnvironmentSupervisor,
+          supervisor,
+        );
+        expect(Exit.isFailure(yield* Effect.exit(startThreadTurn(input).pipe(provide)))).toBe(true);
+        const confirmed = { ...input, plannerProtection: "advisory" } as const;
+        const exited = yield* makeSupervisor({ commands, projects: [], launches });
+        let released = false;
+        const stale = yield* Effect.exit(
+          startThreadTurn({
+            ...confirmed,
+            onSent: () => {
+              released = true;
+            },
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, exited)),
+        );
+        expect(Exit.isFailure(stale)).toBe(true);
+        expect(released).toBe(false);
+        const existingThread = { projectId: v2Projection.thread.projectId, title: "Idea" };
+        yield* startThreadTurn({
+          ...confirmed,
+          bootstrap: {
+            createThread: {
+              ...existingThread,
+              runtimeMode: input.runtimeMode,
+              interactionMode: input.interactionMode,
+              modelSelection: input.modelSelection,
+              branch: null,
+              worktreePath: null,
+              createdAt: "2026-06-20T00:00:00.000Z",
+            },
+          },
+        }).pipe(provide);
+        yield* startThreadTurn({
+          ...confirmed,
+          bootstrap: { existingThread, prepareWorktree: { projectCwd: "/repo" } },
+        }).pipe(provide);
+        yield* startThreadTurn({ ...confirmed, dispatchMode: "start" }).pipe(provide);
+        yield* startThreadTurn({ ...confirmed, dispatchMode: "queue" }).pipe(provide);
+        expect(launches).toMatchObject([
+          { interactionMode: "plan", plannerProtection: "advisory" },
+          { interactionMode: "plan", plannerProtection: "advisory", reuseExistingThread: true },
+        ]);
+        expect(commands).toMatchObject([
+          { type: "message.dispatch", plannerProtection: "advisory", text: "sim" },
+          { type: "message.dispatch", plannerProtection: "advisory", text: "sim" },
+        ]);
+        for (const command of commands) expect(command).not.toHaveProperty("sourcePlanRef");
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
   it.effect("distinguishes sending a selected queued message from resuming queue order", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
