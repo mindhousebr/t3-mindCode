@@ -48,6 +48,7 @@ import {
   withStreamedText,
 } from "./test-fixtures";
 import type { ChatMessage } from "./types";
+import type { MessageResolver } from "./i18n/messages";
 
 function streamingPlanArtifact(
   fixture: ReturnType<typeof makeStreamingWorkTimelineFixture>,
@@ -615,6 +616,24 @@ describe("V2 session presentation", () => {
         optimisticMessages: [],
       }).map((entry) => entry.id),
     ).toEqual([workspacePreparationItem.id]);
+  });
+
+  it("summarizes the approved plan in the timeline and keeps the original prompt available", () => {
+    const row = makeStreamingTimelineFixture().visibleTurnItems[0]!;
+    if (row.item.type !== "user_message") throw new Error("Expected the initial request.");
+    const sourcePlanRef = { threadId: row.item.threadId, planId: PlanId.make("plan-1") };
+    const item = { ...row.item, text: "Implement this approved plan: ...", sourcePlanRef };
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [{ ...row, item }],
+      optimisticMessages: [],
+      resolve: (() => "Aprovar e executar") as MessageResolver,
+    });
+    expect(entries).toMatchObject([
+      {
+        message: { text: "Aprovar e executar" },
+        projectedItem: { item: { text: item.text, sourcePlanRef } },
+      },
+    ]);
   });
 
   it("waits for a dispatched turn item before adding queued input to the timeline", () => {

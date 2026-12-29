@@ -3110,7 +3110,10 @@ export const gradeSample = (
   for (const tool of expect.notCalls ?? [])
     add(`notCalls ${tool}`, !attempted.some((call) => call.tool === tool));
   if (expect.order !== undefined) {
-    const firsts = expect.order.map((tool) => calls.findIndex((call) => call.tool === tool));
+    const firsts = expect.order.map((tool) => {
+      const alternatives = tool.split("|");
+      return calls.findIndex((call) => alternatives.includes(call.tool));
+    });
     const inOrder = firsts.every((at, i) => at > (firsts[i - 1] ?? -1));
     add(`order ${expect.order.join(" > ")}`, inOrder);
   }

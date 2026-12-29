@@ -130,6 +130,11 @@ export function canTogglePlanner(input: {
 
 export type PlannerShortcut = "togglePlanner" | `togglePlanner:${string}:${string}`;
 
+export function plannerPaletteCommand(registered: ReadonlySet<string>) {
+  if (registered.has("exitPlanning")) return "exitPlanning" as const;
+  return registered.has("planIdea") ? ("planIdea" as const) : null;
+}
+
 // The native command registry carries strings. Keep the modifier order identical on iOS and Android.
 export function plannerKeyboardCommands(
   rules: ResolvedKeybindingsConfig | undefined,

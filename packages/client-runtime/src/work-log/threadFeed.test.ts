@@ -5,6 +5,7 @@ import {
   MessageId,
   RuntimeRequestId,
   NodeId,
+  PlanId,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
@@ -47,6 +48,18 @@ import {
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
 const runId = RunId.make("run-1");
+
+it("summarizes the approved plan only for the confirmed implementation message", () => {
+  const request = { ...userMessage(), text: "Implement this approved plan: ..." };
+  const sourcePlanRef = { threadId, planId: PlanId.make("plan-1") };
+  expect(buildThreadFeed([projected(request, 0)])).toMatchObject([
+    { message: { text: request.text } },
+  ]);
+  const item = { ...request, sourcePlanRef };
+  expect(buildThreadFeed([projected(item, 0)])).toMatchObject([
+    { message: { text: "Approve and execute", projectedItem: { item } } },
+  ]);
+});
 
 it.each(["info", "warning", "error", undefined] as const)(
   "renders %s system notice severity",

@@ -47,6 +47,7 @@ import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
+  turnItemMessageText,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
 
 import {
@@ -641,7 +642,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       const message: ChatMessage = {
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
-        text: item.text,
+        text: turnItemMessageText(item, input.resolve),
         ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
         ...((item.attachments?.length ?? 0) > 0
           ? {

@@ -1,11 +1,13 @@
-import { plannerKeyboardCommands } from "@t3tools/client-runtime/planner";
+import { plannerKeyboardCommands, plannerPaletteCommand } from "@t3tools/client-runtime/planner";
 import { describe, expect, it } from "@effect/vitest";
 
 import { filterCommandPaletteItems, type CommandPaletteItem } from "./commandPaletteItems.ts";
 import {
   dispatchHardwareKeyboardCommand,
+  getRegisteredHardwareKeyboardCommands,
   nextEnvironmentId,
   registerHardwareKeyboardCommand,
+  subscribeToHardwareKeyboardCommandRegistrations,
 } from "./hardwareKeyboardCommands.logic.ts";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 
@@ -55,6 +57,17 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
       expect(plannerKeyboardCommands([binding], { ...editor, ...blocked })).toEqual([]);
   });
   const noop = () => {};
+  it("tracks changes of planning mode while the palette stays open", () => {
+    const current = () => plannerPaletteCommand(getRegisteredHardwareKeyboardCommands());
+    const enter = registerHardwareKeyboardCommand(["planIdea"], noop);
+    const seen = [current()];
+    const unsubscribe = subscribeToHardwareKeyboardCommandRegistrations(() => seen.push(current()));
+    enter();
+    const leave = registerHardwareKeyboardCommand(["exitPlanning"], noop);
+    leave();
+    unsubscribe();
+    expect(seen).toEqual(["planIdea", null, "exitPlanning", null]);
+  });
   const items: CommandPaletteItem[] = [
     { key: "settings", kind: "action", title: "Open settings", searchTerms: ["prefs"], run: noop },
     { key: "project:1", kind: "project", title: "t3code", searchTerms: ["/repo"], run: noop },

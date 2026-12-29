@@ -192,6 +192,13 @@ it("passes a good run and names every rule a bad run breaks", () => {
     linked: ["https://github.com/acme/app/pull/124"],
   };
   assert.deepEqual(failed(expect, good), []);
+  const discovery = { order: ["Read|Grep|Bash|Glob|exec_command", "mind_planner_reply"] };
+  const read = { step: 0, tool: "exec_command", input: {} };
+  const ask = { step: 1, tool: "mind_planner_reply", input: {} };
+  assert.deepEqual(failed(discovery, { ...good, calls: [read, ask] }), []);
+  assert.deepEqual(failed(discovery, { ...good, calls: [ask, read] }), [
+    "order Read|Grep|Bash|Glob|exec_command > mind_planner_reply",
+  ]);
 
   const bad: SampleRun = {
     calls: [

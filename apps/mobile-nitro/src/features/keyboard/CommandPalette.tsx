@@ -1,4 +1,8 @@
-import { getRegisteredHardwareKeyboardCommands } from "./hardwareKeyboardCommands.ts";
+import {
+  getRegisteredHardwareKeyboardCommands,
+  subscribeToHardwareKeyboardCommandRegistrations,
+} from "./hardwareKeyboardCommands.ts";
+import { plannerPaletteCommand } from "@t3tools/client-runtime/planner";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
@@ -45,6 +49,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   ListDataSource,
@@ -400,14 +405,11 @@ function OpenCommandPaletteContent() {
     [search.matches],
   );
 
+  const planner = useSyncExternalStore(subscribeToHardwareKeyboardCommandRegistrations, () =>
+    plannerPaletteCommand(getRegisteredHardwareKeyboardCommands()),
+  );
   const items = useMemo((): CommandPaletteItem[] => {
     const runCommand = (cmd: HardwareKeyboardCommand) => paletteCommandRunner?.(cmd);
-    const registered = getRegisteredHardwareKeyboardCommands();
-    const planner = registered.has("exitPlanning")
-      ? "exitPlanning"
-      : registered.has("planIdea")
-        ? "planIdea"
-        : null;
     const actions: CommandPaletteItem[] = [
       ...(planner
         ? [
@@ -685,6 +687,7 @@ function OpenCommandPaletteContent() {
     );
     return [...actions, ...projectItems, ...threadItems];
   }, [
+    planner,
     activeThread,
     activeThreadRef,
     boringSidebarEnabled,

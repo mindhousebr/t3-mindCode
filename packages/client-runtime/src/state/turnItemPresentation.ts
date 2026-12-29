@@ -3,10 +3,20 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { mSource, msg, type M } from "gt-i18n";
 
 import type { ThreadStructureTurnItem } from "./models.ts";
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
+
+export function turnItemMessageText(
+  item: Extract<OrchestrationV2TurnItem, { type: "user_message" | "assistant_message" }>,
+  resolve: M = mSource,
+): string {
+  return item.type === "user_message" && item.sourcePlanRef
+    ? resolve(msg("Approve and execute"))
+    : item.text;
+}
 
 export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): boolean {
   return (

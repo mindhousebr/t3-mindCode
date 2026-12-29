@@ -11,6 +11,7 @@ import {
 import {
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
+  turnItemMessageText,
 } from "../state/turnItemPresentation.ts";
 import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
 import {
@@ -3755,7 +3756,7 @@ export function buildThreadFeed(
         message: {
           id: item.messageId,
           role: item.type === "user_message" ? "user" : "assistant",
-          text: item.text,
+          text: turnItemMessageText(item, resolve),
           ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
           attachments: item.attachments ?? [],
           ...(item.type === "assistant_message" && item.mediaSizes

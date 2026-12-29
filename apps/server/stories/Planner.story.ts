@@ -130,6 +130,13 @@ it.effect("planner starts exactly one implementation from the approved snapshot"
         threadId: t1,
         planId: latest.planId,
       });
+      const item = after.turnItems.find(
+        (item) => item.type === "user_message" && item.runId === implementationRuns[0]!.id,
+      );
+      assert.isTrue(item?.type === "user_message" && item.text.endsWith(markdown));
+      if (item?.type === "user_message") {
+        assert.deepEqual(item.sourcePlanRef, implementationRuns[0]!.sourcePlanRef);
+      }
       assert.equal(after.thread.interactionMode, "default");
       assert.equal(after.thread.runtimeMode, before.thread.runtimeMode);
       assert.equal(after.runs.length, before.runs.length + 1);

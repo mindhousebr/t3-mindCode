@@ -1,4 +1,8 @@
-import { getRegisteredHardwareKeyboardCommands } from "./hardwareKeyboardCommands";
+import {
+  getRegisteredHardwareKeyboardCommands,
+  subscribeToHardwareKeyboardCommandRegistrations,
+} from "./hardwareKeyboardCommands";
+import { plannerPaletteCommand } from "@t3tools/client-runtime/planner";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { uuidv4 } from "../../lib/uuid";
@@ -25,7 +29,7 @@ import { searchMatchHintLabel } from "@t3tools/shared/paletteSearchCopy";
 import { POP_DIRECTIONAL_ISOLATE, textDirectionIsolate } from "@t3tools/shared/textDirection";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   KeyboardAvoidingView,
   Modal,
@@ -335,13 +339,10 @@ export function CommandPalette(props: {
       ),
     [search.matches],
   );
+  const planner = useSyncExternalStore(subscribeToHardwareKeyboardCommandRegistrations, () =>
+    plannerPaletteCommand(getRegisteredHardwareKeyboardCommands()),
+  );
   const items = useMemo(() => {
-    const registered = getRegisteredHardwareKeyboardCommands();
-    const planner = registered.has("exitPlanning")
-      ? "exitPlanning"
-      : registered.has("planIdea")
-        ? "planIdea"
-        : null;
     const actions: CommandPaletteItem[] = [
       ...(planner
         ? [
@@ -618,6 +619,7 @@ export function CommandPalette(props: {
     return [...actions, ...projectItems, ...threadItems];
   }, [
     selectTab,
+    planner,
     activeThread,
     activeThreadRef,
     boringSidebarEnabled,
