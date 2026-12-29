@@ -140,8 +140,40 @@ it.effect(
       Story.when(Thread.create(threadId, { interactionMode: "plan" })),
       Story.when(Thread.send(threadId, "Plan", protection)),
       Story.turnStarts(threadId),
+      Story.emit(Provider.nativeChild(threadId, { child: childId, status: "running" })),
+      Story.emit(
+        Provider.plan(threadId, {
+          id: planId,
+          kind: "proposed_plan",
+          markdown: "child plan",
+          child: childId,
+        }),
+      ),
+      Story.emit(
+        Provider.turnItem(
+          threadId,
+          {
+            type: "proposed_plan",
+            id: "native-child-item",
+            planId,
+            status: "completed",
+            streaming: false,
+            markdown: "child plan",
+          },
+          childId,
+        ),
+      ),
       Story.emit(Provider.nativeChild(threadId, { child: childId, status: "completed" })),
-      Story.projection(childId, ({ thread }) => assert.isUndefined(thread.plannerReview)),
+      Story.shell(childId, (shell) => assert.isFalse(shell.hasActionableProposedPlan)),
+      Story.projection(childId, ({ thread, plans, turnItems }) => {
+        assert.isUndefined(thread.plannerReview);
+        assert.equal(plans[0]?.runId, null);
+        assert.equal(plans[0]?.status, "draft");
+        assert.include(
+          turnItems.find((item) => item.type === "proposed_plan"),
+          { runId: null, planId, markdown: "child plan" },
+        );
+      }),
       Story.emit(
         Provider.plan(threadId, { id: planId, kind: "proposed_plan", markdown: "child plan" }),
       ),

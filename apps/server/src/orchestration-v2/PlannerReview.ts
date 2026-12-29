@@ -59,15 +59,19 @@ export function makePlannerTurn(run: OrchestrationV2Run) {
   return {
     observe(
       event: ProviderAdapter.ProviderAdapterEvent,
+      rootEnded: boolean,
     ): ProviderAdapter.ProviderAdapterEvent | undefined {
-      if (
-        event.type === "plan.updated" &&
-        event.plan.kind === "proposed_plan" &&
-        event.plan.threadId === run.threadId
-      ) {
+      if (event.type === "plan.updated" && event.plan.kind === "proposed_plan") {
         const plan = event.plan;
-        if (plan.runId !== run.id) return;
         const { revision: _providerRevision, ...fields } = plan;
+        // Children have no review metadata, so their shell treats an active plan as actionable.
+        if (plan.threadId !== run.threadId) {
+          return {
+            ...event,
+            plan: { ...fields, status: plan.status === "active" ? "draft" : plan.status },
+          };
+        }
+        if (rootEnded || plan.runId !== run.id) return;
         const draft = { ...fields, id: scopedPlan(plan.id), status: "draft" as const };
         proposal = plan.status === "active" ? draft : undefined;
         return { ...event, plan: draft };
@@ -79,6 +83,7 @@ export function makePlannerTurn(run: OrchestrationV2Run) {
       ) {
         const item = event.turnItem;
         if (
+          rootEnded ||
           item.runId !== run.id ||
           item.providerThreadId !== run.providerThreadId ||
           item.parentItemId !== null

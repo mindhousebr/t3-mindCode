@@ -2192,8 +2192,7 @@ export const layer: Layer.Layer<
               (deliveredEvent.type === "turn_item.updated" &&
                 deliveredEvent.turnItem.type === "proposed_plan"))
           ) {
-            if (rootTerminalAlreadySeen) return 0;
-            const scoped = planner.observe(deliveredEvent);
+            const scoped = planner.observe(deliveredEvent, rootTerminalAlreadySeen);
             if (!scoped) return 0;
             deliveredEvent = scoped;
           }

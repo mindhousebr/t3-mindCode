@@ -179,6 +179,10 @@ const retained = (ids: ReadonlyArray<string> | undefined) =>
 const childProviderThreadId = (child: ThreadId) =>
   ProviderThreadId.make(`provider-thread:native:${child}`);
 const childSubagentId = (child: ThreadId) => NodeId.make(`node:native:${child}`);
+const itemOwner = (turn: StubTurn, child?: ThreadId) =>
+  child === undefined
+    ? { threadId: turn.threadId, runId: turn.runId, nodeId: turn.rootNodeId }
+    : { threadId: child, runId: null, nodeId: NodeId.make(`node:native:${child}:root`) };
 
 /** Native provider events for `Story.emit`, aimed at the latest turn of a thread. */
 export const ProviderEvents = {
@@ -487,7 +491,12 @@ export const ProviderEvents = {
   plan: (
     threadId: ThreadId,
     input:
-      | { readonly id: string; readonly kind: "proposed_plan"; readonly markdown: string }
+      | {
+          readonly id: string;
+          readonly kind: "proposed_plan";
+          readonly markdown: string;
+          readonly child?: ThreadId;
+        }
       | {
           readonly id: string;
           readonly kind: "todo_list";
@@ -500,11 +509,10 @@ export const ProviderEvents = {
   ) =>
     builder(threadId, `plan ${input.id} (${input.kind})`, (turn) => {
       const planId = PlanId.make(input.id);
+      const child = input.kind === "proposed_plan" ? input.child : undefined;
       const scope = {
         id: planId,
-        threadId: turn.threadId,
-        runId: turn.runId,
-        nodeId: turn.rootNodeId,
+        ...itemOwner(turn, child),
         status: "active" as const,
       };
       return Effect.succeed({
@@ -520,8 +528,8 @@ export const ProviderEvents = {
         ],
         ingested: (event) =>
           event.type === "plan.updated" &&
-          event.threadId === turn.threadId &&
-          event.payload.runId === turn.runId &&
+          event.threadId === scope.threadId &&
+          event.payload.runId === scope.runId &&
           event.payload.kind === input.kind,
       });
     }),
@@ -1034,27 +1042,30 @@ export const ProviderEvents = {
     ),
 
   /** Any turn item on the latest turn, such as a tool call, file change or answer. */
-  turnItem: (threadId: ThreadId, item: StoryTurnItem) =>
+  turnItem: (threadId: ThreadId, item: StoryTurnItem, child?: ThreadId) =>
     builder(
       threadId,
       `${item.type} ${item.id} (${item.status})`,
       Effect.fn("Story.Provider.turnItem")(function* (turn, ctx) {
-        const { turnItems } = yield* projectionOf(ctx.orchestrator, turn.threadId);
+        const owner = itemOwner(turn, child);
+        const { turnItems } = yield* projectionOf(ctx.orchestrator, owner.threadId);
         const now = yield* DateTime.now;
         const itemId = TurnItemId.make(item.id);
         const turnItem: OrchestrationV2TurnItem = {
           ...item,
           id: itemId,
-          threadId: turn.threadId,
-          runId: turn.runId,
-          nodeId: turn.rootNodeId,
-          providerThreadId: turn.providerThreadId,
-          providerTurnId: turn.providerTurnId,
+          ...owner,
+          providerThreadId:
+            child === undefined ? turn.providerThreadId : childProviderThreadId(child),
+          providerTurnId:
+            child === undefined
+              ? turn.providerTurnId
+              : ProviderTurnId.make(`provider-turn:native:${child}`),
           nativeItemRef: null,
           parentItemId: null,
           ordinal:
             turn.runOrdinal * 100 +
-            turnItems.filter((existing) => existing.runId === turn.runId).length +
+            turnItems.filter((existing) => existing.runId === owner.runId).length +
             1,
           title: null,
           startedAt: now,
@@ -1065,9 +1076,10 @@ export const ProviderEvents = {
           events: [{ type: "turn_item.updated", driver: turn.driver, turnItem }],
           ingested: (event) =>
             event.type === "turn-item.updated" &&
-            (item.type === "proposed_plan"
+            event.threadId === owner.threadId &&
+            (item.type === "proposed_plan" && child === undefined
               ? event.payload.type === item.type && event.payload.runId === turn.runId
-              : turnItemIs(turn, itemId)(event)) &&
+              : event.payload.id === itemId) &&
             event.payload.status === item.status,
         };
       }),
