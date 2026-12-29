@@ -87,6 +87,7 @@ t3 workflow store set <key> '<json>'
 - **Schedules**: `every` runs on an interval; `daily` runs at a local time of day (skipped if missed by >10 minutes while offline).
 - **Webhooks**: Run `t3 workflow hooks` to get each hook's secret path (prepend your server URL). Deduplicates retries by delivery header (e.g. `X-GitHub-Delivery`), rejects bodies >1 MiB, and rate-limits to 60 runs/min (`429`). Blocked if managed policy disables webhooks.
 - **Issues & PRs**: Triggers automatically on new issues or PRs via **Settings → Source control & issues** (polled ~every minute; only items opened after the workflow first loads).
+- **Moved issues**: `issues.moved()` starts a run as soon as someone changes an issue's state from T3 Code. Moves made on the tracker's own site or by a workflow don't start one, so pair it with a schedule if you need to catch those.
 
 ## Follow runs, agent threads, and failures
 

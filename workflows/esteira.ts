@@ -48,6 +48,7 @@ const {
   ask,
   within,
   issues,
+  IssueMove,
   store,
   start,
   skip,
@@ -1030,4 +1031,33 @@ const aviso = workflow(
   }),
 );
 
-export default [vigia, cartao, publicacao, aviso];
+/** Mover um cartão pelo Mind Code vale na hora. O movimento só antecipa o olhar do vigia. */
+const movimento = workflow(
+  "esteira-movimento",
+  { version: 1, payload: IssueMove, triggers: [issues.moved()], concurrency: 1 },
+  Effect.fn(function* (movido) {
+    yield* title(`${movido.scope}#${movido.key} para ${movido.state}`);
+    const { acoes, avisos } = yield* step(
+      "olhar",
+      {
+        returns: Schema.Struct({
+          acoes: Schema.Array(Acao),
+          avisos: Schema.Array(Schema.String),
+        }),
+      },
+      Effect.gen(function* () {
+        const config = yield* configuracao;
+        const projetos = config.projetos.filter((projeto) => doQuadro(movido, projeto));
+        const vistos = yield* Effect.forEach(projetos, (projeto) => olharProjeto(config, projeto));
+        return {
+          acoes: vistos.flatMap((visto) => visto.acoes),
+          avisos: vistos.flatMap((visto) => visto.avisos),
+        };
+      }),
+    );
+    if (acoes.length === 0) return yield* skip(avisos.join("\n") || "Nada a fazer.");
+    return [...(yield* agir(acoes)), ...avisos];
+  }),
+);
+
+export default [vigia, cartao, publicacao, aviso, movimento];

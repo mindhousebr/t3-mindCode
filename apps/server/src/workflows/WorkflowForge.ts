@@ -25,6 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as IssueService from "../issue/IssueService.ts";
@@ -54,6 +55,9 @@ export class WorkflowForgeError extends Schema.TaggedError<WorkflowForgeError>()
 /** What an issue trigger gives its run, and what `issues.list` returns rows of. */
 export const Issue = IssueListEntry;
 export type Issue = typeof Issue.Type;
+/** What `issues.moved` gives its run: the issue, and the state it was moved to. */
+export const IssueMove = Schema.Struct({ ...IssueRef.fields, state: TrimmedNonEmptyString });
+export type IssueMove = typeof IssueMove.Type;
 /** What a pull request trigger gives its run, and what `pullRequests.list` returns rows of. */
 export const PullRequest = PullRequestListEntry;
 export type PullRequest = typeof PullRequest.Type;
@@ -311,6 +315,7 @@ export class WorkflowForge extends Context.Service<
   {
     readonly issues: {
       readonly list: (query: IssueQuery) => Effect.Effect<ReadonlyArray<Issue>, WorkflowForgeError>;
+      readonly moves: Stream.Stream<IssueMove>;
       readonly listPage: (query: IssueQuery) => Effect.Effect<IssuePage, WorkflowForgeError>;
       readonly read: (issue: IssueAddress) => Effect.Effect<IssueDetail, WorkflowForgeError>;
       readonly comment: (
@@ -362,6 +367,7 @@ const missing = (what: string) => () =>
 export const unavailable = WorkflowForge.of({
   issues: {
     list: missing("Issues"),
+    moves: Stream.empty,
     listPage: missing("Issues"),
     read: missing("Issues"),
     comment: missing("Issues"),
@@ -388,6 +394,7 @@ export const plainForge = (trackers: WorkflowForge["Service"]) =>
   WorkflowForge.of({
     issues: {
       list: plain(trackers.issues.list),
+      moves: trackers.issues.moves,
       listPage: plain(trackers.issues.listPage),
       read: plain(trackers.issues.read),
       comment: plain(trackers.issues.comment),
@@ -561,6 +568,16 @@ export const layer = Layer.effect(
       issues: {
         list: (query) => Effect.map(listIssuePage(query), (page) => page.entries),
         listPage: listIssuePage,
+        moves: issues.moves.pipe(
+          Stream.map(({ projectId, tracker, host, scope, key, state }) => ({
+            projectId,
+            tracker,
+            host,
+            scope,
+            key,
+            state,
+          })),
+        ),
         read: Effect.fn("WorkflowForge.issues.read")(function* (issue) {
           const ref = yield* issueRef(issue);
           const detail = yield* issues
@@ -588,7 +605,7 @@ export const layer = Layer.effect(
         setState: Effect.fn("WorkflowForge.issues.setState")(function* (issue, state) {
           const ref = yield* issueRef(issue);
           yield* issues
-            .setState({ ...ref, state })
+            .setState({ ...ref, state }, { byWorkflow: true })
             .pipe(
               Effect.mapError(
                 (cause) =>

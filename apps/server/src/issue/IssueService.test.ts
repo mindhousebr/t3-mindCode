@@ -4,6 +4,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import { EventId, type ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
@@ -500,10 +502,17 @@ describe("IssueService", () => {
       expect(reads).toEqual(["brief", "whole"]);
 
       // After a write both kinds of read must see it; the page's then serves the agent's.
-      yield* service.setState({ ...ref, state: "closed" });
+      const moved = yield* service.moves.pipe(
+        Stream.take(1),
+        Stream.runCollect,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      // A workflow's own move is not announced, or it could start itself again.
+      yield* service.setState({ ...ref, state: "closed" }, { byWorkflow: true });
       yield* service.detail(ref);
       yield* service.detail(brief);
       yield* service.setState({ ...ref, state: "open" });
+      expect((yield* Fiber.join(moved)).map(({ state }) => state)).toEqual(["open"]);
       yield* service.detail(brief);
       expect(reads).toEqual(["brief", "whole", "whole", "brief"]);
     }).pipe(Effect.scoped),

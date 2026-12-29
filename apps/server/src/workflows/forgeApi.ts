@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 
 import { checkOptions } from "./options.ts";
-import { issuesOpened, pullRequestsOpened } from "./triggers.ts";
+import { issuesMoved, issuesOpened, pullRequestsOpened } from "./triggers.ts";
 import type { InRun } from "./workflow.ts";
 import { waitAs } from "./workflow.ts";
 import {
@@ -21,12 +21,13 @@ const forge = <A, E>(use: (forge: WorkflowForge["Service"]) => Effect.Effect<A, 
   Effect.flatMap(WorkflowForge, use);
 
 /**
- * The project's issues, in whichever tracker it uses. `opened` is a trigger; the rest are for
- * inside `step` or `onEnd`. An issue is named by what a trigger or `list` gave, or by
+ * The project's issues, in whichever tracker it uses. `opened` and `moved` are triggers; the
+ * rest are for inside `step` or `onEnd`. An issue is named by what a trigger or `list` gave, or by
  * `{ project, url }`.
  */
 export const issues = {
   opened: issuesOpened,
+  moved: issuesMoved,
   list: (query: Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]) => {
     checkOptions("issues.list", query, [
       "project",

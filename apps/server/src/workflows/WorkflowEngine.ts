@@ -690,6 +690,27 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     }
   }).pipe(openedPoll.withPermits(1), Effect.withSpan("Workflows.fireOpened"));
 
+  /** Start a run for each issue moved in the app, as it happens. */
+  const fireMoved = forge.issues.moves.pipe(
+    Stream.runForEach((move) =>
+      Effect.gen(function* () {
+        for (const definition of latestDefinitions) {
+          if (!definition.triggers.some(({ kind }) => kind === "issuesMoved")) continue;
+          const idempotencyKey = `moved:${yield* random.uuidV4()}`;
+          const { runId } = yield* start(definition.name, move, { idempotencyKey });
+          yield* noteFor(store, runId, null, issueReference(move));
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("A workflow run did not start on a moved issue", {
+            issue: move.key,
+            cause,
+          }),
+        ),
+      ),
+    ),
+  );
+
   const noChecksSince = new Map<string, number>();
   /** End each wait on a pull request that has got where the wait wanted it. */
   const fireWatches = Effect.gen(function* () {
@@ -1103,6 +1124,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const triggerText = (trigger: WorkflowDefinition["triggers"][number]) => {
     if (trigger.kind === "webhook") return `webhook ${trigger.name}`;
+    if (trigger.kind === "issuesMoved") return "issues moved in the app";
     if (trigger.kind !== "schedule") {
       return `new ${trigger.kind === "issues" ? "issues" : "pull requests"} in ${trigger.project}`;
     }
@@ -1558,6 +1580,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     );
   // Definition-dependent work needs loaded workflows. Pending stops only need the store.
   if (registered.length > 0) yield* repeatSweep(sweep, SWEEP_EVERY);
+  if (latestDefinitions.some(({ triggers }) => triggers.some((t) => t.kind === "issuesMoved"))) {
+    yield* Effect.forkScoped(fireMoved);
+  }
   yield* repeatSweep(recoverCancels, STOP_RETRY_EVERY);
 
   // Steps were registered before this engine existed; now they can reach it.

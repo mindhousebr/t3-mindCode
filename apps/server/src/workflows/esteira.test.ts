@@ -12,7 +12,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { afterAll, beforeAll } from "vite-plus/test";
@@ -31,7 +33,7 @@ import * as T3 from "./api.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { type AgentResult, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
-import { Issue, unavailable, WorkflowForge } from "./WorkflowForge.ts";
+import { Issue, unavailable, WorkflowForge, type IssueMove } from "./WorkflowForge.ts";
 import * as Workflows from "./Workflows.ts";
 
 const decodeIssue = Schema.decodeSync(Issue);
@@ -178,10 +180,16 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
     });
   const dizer = (autor: string, corpo: string) =>
     quadro.comentarios.unshift({ autor, corpo, em: agora() });
+  let avisarMovimento: (movido: IssueMove) => void = () => {};
   const forge = WorkflowForge.of({
     ...unavailable,
     issues: {
       ...unavailable.issues,
+      moves: Stream.callback<IssueMove>((fila) =>
+        Effect.sync(() => {
+          avisarMovimento = (movido) => void Queue.offerUnsafe(fila, movido);
+        }),
+      ),
       list: ({ assignee }) =>
         Effect.sync(() =>
           assignee === undefined || assignee === quadro.responsavel
@@ -282,7 +290,9 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
       const motor = WorkflowEngine.layer(
         definicoes.map((definicao) => ({
           ...definicao,
-          triggers: definicao.triggers.filter(({ kind }) => kind === "webhook"),
+          triggers: definicao.triggers.filter(
+            ({ kind }) => kind === "webhook" || kind === "issuesMoved",
+          ),
         })),
       ).pipe(
         Layer.provide(Layer.succeed(WorkflowAgents, agentes)),
@@ -315,7 +325,14 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
     }
     return yield* workflows.get(runId);
   });
-  return { quadro, github, envios, dizer, rodar, ciclo, durante };
+  /** Alguém arrasta o cartão no quadro do Mind Code. */
+  const arrastar = (coluna: string) =>
+    Effect.sync(() => {
+      quadro.coluna = coluna;
+      const { projectId, tracker, host, scope, key } = linha();
+      avisarMovimento({ projectId, tracker, host, scope, key, state: coluna });
+    });
+  return { arrastar, quadro, github, envios, dizer, rodar, ciclo, durante };
 };
 const rodadas = Effect.gen(function* () {
   const todas = yield* (yield* Workflows.Workflows).list();
@@ -676,6 +693,31 @@ it.effect(
     );
   },
 );
+
+it.effect("arrastar o cartão no Mind Code publica em produção sem esperar o vigia", () => {
+  const { arrastar, quadro, github, envios, rodar, ciclo } = cenario([{ output: pronto }]);
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const workflows = yield* Workflows.Workflows;
+      const [homologacao] = yield* acompanhamentos;
+      github([], "MERGED", false, true);
+      yield* ciclo;
+      yield* comEtiqueta(homologacao!.runId, "Publicando em homologação");
+      github(["h1"]);
+      yield* workflows.waitFor(homologacao!.runId, ({ status }) => status === "completed");
+      assert.equal(quadro.coluna, "Em teste");
+
+      yield* arrastar("Para produção");
+      yield* workflows.watch.pipe(
+        Stream.filter(() => envios().length > 0),
+        Stream.runHead,
+      );
+      const vigias = (yield* workflows.list()).filter((run) => run.workflow === "esteira-vigia");
+      assert.lengthOf(vigias, 2);
+    }),
+  );
+});
 
 it.effect("a publicação que falha avisa com o endereço e segue quando dá certo", () => {
   const { quadro, github, rodar, ciclo } = cenario([{ output: pronto }]);

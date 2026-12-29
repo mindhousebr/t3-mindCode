@@ -5,7 +5,7 @@ import * as Schema from "effect/Schema";
 
 import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
 import { checkOptions, durationOf } from "./options.ts";
-import type { Issue, PullRequest } from "./WorkflowForge.ts";
+import type { Issue, IssueMove, PullRequest } from "./WorkflowForge.ts";
 
 /** The time a scheduled run was due, which is not the time it started. */
 export const Tick = Schema.Struct({ scheduledAt: Schema.String });
@@ -46,8 +46,14 @@ export interface OpenedTrigger {
   readonly labels?: ReadonlyArray<string> | undefined;
   readonly query?: string | undefined;
 }
+/** Issues someone moves to another state from the app. */
+export interface MovedTrigger {
+  readonly kind: "issuesMoved";
+  readonly id: string;
+}
+export type AnyTrigger = ScheduleTrigger | WebhookTrigger | OpenedTrigger | MovedTrigger;
 /** `Fires` is what the trigger gives the run it starts. */
-export type Trigger<Fires> = (ScheduleTrigger | WebhookTrigger | OpenedTrigger) & {
+export type Trigger<Fires> = AnyTrigger & {
   readonly fires?: (value: Fires) => void;
 };
 
@@ -135,10 +141,7 @@ export const webhook = (
 };
 
 /** Refuses two hooks of one name, or two triggers that would fire on the same thing. */
-export const checkTriggers = (
-  workflow: string,
-  triggers: ReadonlyArray<ScheduleTrigger | WebhookTrigger | OpenedTrigger>,
-) => {
+export const checkTriggers = (workflow: string, triggers: ReadonlyArray<AnyTrigger>) => {
   const seen = new Set<string>();
   for (const trigger of triggers) {
     // Labels are all-of, so repeats match the same issues; saved ids keep them to keep cursors.
@@ -184,6 +187,14 @@ export const issuesOpened = (options: {
   };
   return { kind: "issues", id: openedId("issues", trigger), ...trigger };
 };
+
+/**
+ * A run as soon as someone changes an issue's state in the app, with the move as its payload
+ * (`IssueMove`). Reordering a board column counts too. A move made in the tracker itself or by a
+ * workflow starts nothing, and one made while the server is down is not made up for, so keep a
+ * schedule for those.
+ */
+export const issuesMoved = (): Trigger<IssueMove> => ({ kind: "issuesMoved", id: "issuesMoved" });
 
 /**
  * A run for each pull request opened against the project's repository from now on, with the pull

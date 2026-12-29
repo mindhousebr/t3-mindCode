@@ -10,6 +10,8 @@ import * as Exit from "effect/Exit";
 import * as Hash from "effect/Hash";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Stream from "effect/Stream";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   IssueOperationError,
@@ -100,14 +102,17 @@ function detailCacheKey(project: ProjectTrackerBinding, key: string, brief: bool
 }
 
 const interactive =
-  <I, A>(call: (input: I) => Effect.Effect<A, IssueError>) =>
-  (input: I) =>
-    call(input).pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
+  <Args extends ReadonlyArray<unknown>, A>(call: (...args: Args) => Effect.Effect<A, IssueError>) =>
+  (...args: Args) =>
+    call(...args).pipe(Effect.provideService(SourceControlRateLimit.Interactive, true));
 
 const traced =
-  <I, A>(operation: string, call: (input: I) => Effect.Effect<A, IssueError>) =>
-  (input: I) =>
-    call(input).pipe(Effect.withSpan(`IssueService.${operation}`));
+  <Args extends ReadonlyArray<unknown>, A>(
+    operation: string,
+    call: (...args: Args) => Effect.Effect<A, IssueError>,
+  ) =>
+  (...args: Args) =>
+    call(...args).pipe(Effect.withSpan(`IssueService.${operation}`));
 
 /** A tracker may fail with no detail; the wire errors carry a non-empty one. */
 export function trackerDetail(error: IssueTrackerError): string {
@@ -242,7 +247,12 @@ export class IssueService extends Context.Service<
     readonly create: (input: IssueCreateInput) => Effect.Effect<IssueCreateResult, IssueError>;
     readonly comment: (input: IssueCommentInput) => Effect.Effect<void, IssueError>;
     readonly update: (input: IssueUpdateInput) => Effect.Effect<void, IssueError>;
-    readonly setState: (input: IssueSetStateInput) => Effect.Effect<void, IssueError>;
+    readonly setState: (
+      input: IssueSetStateInput,
+      options?: { readonly byWorkflow?: boolean },
+    ) => Effect.Effect<void, IssueError>;
+    /** Each state change made through here, except a workflow's own, which could start it again. */
+    readonly moves: Stream.Stream<IssueSetStateInput>;
     readonly react: (input: IssueReactionInput) => Effect.Effect<void, IssueError>;
     /**
      * The tracker and container a project's own issues live in: the bound `scope` when named, else
@@ -281,6 +291,7 @@ const make = Effect.gen(function* () {
     capacity: DETAIL_CACHE_CAPACITY,
     timeToLive: (exit) => (Exit.isSuccess(exit) ? DETAIL_CACHE_TTL : Duration.zero),
   });
+  const moves = yield* PubSub.unbounded<IssueSetStateInput>();
   /** After a write, the next read must see it. */
   const invalidateDetail = (project: ProjectTrackerBinding, key: string) =>
     Effect.forEach(
@@ -907,7 +918,7 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const setState: IssueService["Service"]["setState"] = (input) =>
+  const setState: IssueService["Service"]["setState"] = (input, options) =>
     requireWritable(input, "setState").pipe(
       Effect.flatMap((project) => {
         if (project.api.setState === undefined)
@@ -925,6 +936,8 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError(toIssueError("setState")),
             Effect.ensuring(invalidateDetail(project, input.key)),
+            Effect.andThen(options?.byWorkflow ? Effect.void : PubSub.publish(moves, input)),
+            Effect.asVoid,
           );
       }),
     );
@@ -1164,6 +1177,7 @@ const make = Effect.gen(function* () {
     comment: interactive(traced("comment", comment)),
     update: interactive(traced("update", update)),
     setState: interactive(traced("setState", setState)),
+    moves: Stream.fromPubSub(moves),
     react: interactive(traced("react", react)),
     projectScope,
     resolveUrl,
