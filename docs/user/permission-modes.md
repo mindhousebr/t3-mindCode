@@ -13,6 +13,12 @@ Configure the default for new threads in **Settings → Threads → New threads 
 
 Permission modes never stop an agent from asking clarifying questions. Subagent approval requests appear in the parent conversation with the subagent's name so you can approve without switching threads.
 
+## File protection while planning
+
+[Planning](./composer.md#plan-a-new-idea) keeps your permission settings. **Read-only** means the provider enforces a temporary restriction on file changes. When the agent can still change files, Mind Code displays **The agent was told to wait for your approval, but can still change files.** You can continue, change agents or exit planning. After you approve a plan, the usual permission prompts still apply.
+
+If protection decreases, review the warning before sending again. Scheduled planning also waits for you if the warning has not been confirmed. Edit the task, turn on **Allow scheduled planning despite this warning** if you accept the risk, and save. This allows the agent to prepare a proposal. You still review and approve it in the conversation.
+
 ## Remembering T3 Code tool approvals
 
 When Codex asks to run a built-in T3 Code tool, such as starting a delegate, choose **Always allow in this project** to remember your approval for that tool and Codex instance. New threads in the same project use the saved approval.

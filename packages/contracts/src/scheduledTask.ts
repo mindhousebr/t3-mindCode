@@ -18,6 +18,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestrationV2ThreadReference,
 } from "./orchestrationV2.ts";
+import { PlannerProtection } from "./planner.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
@@ -25,6 +26,8 @@ const TimeOfDay = TrimmedNonEmptyString.check(
 ).annotate({ description: "Local time as HH:MM, such as 09:30." });
 
 export const MIN_SCHEDULED_TASK_INTERVAL_MS = 60_000;
+export const SCHEDULED_PLANNER_WARNING =
+  "Edit this task and confirm the planning warning before running it again. The agent may still change files.";
 
 const ScheduledTaskIntervalMs = Schema.Int.check(Schema.isGreaterThan(0));
 
@@ -294,6 +297,7 @@ export const ScheduledTask = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  plannerProtection: Schema.optional(PlannerProtection),
   createdBy: OrchestrationV2Actor,
   creationSource: OrchestrationV2CreationSource,
   /** The thread whose agent scheduled it, when a person did not. */
@@ -362,6 +366,7 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
+  plannerProtection: Schema.optional(PlannerProtection),
   /** Omitted: keep the stored command, or none for a new task. Null clears it. */
   gateScript: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   createdBy: Schema.optional(OrchestrationV2Actor),

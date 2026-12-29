@@ -373,6 +373,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     enabled: task.enabled,
     projectId: task.projectId,
     boundThreadId: task.threadId,
+    interactionMode: task.interactionMode,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
     sendMode: scheduledTaskEffectiveSendMode(task),
@@ -3028,9 +3029,15 @@ const make = Effect.gen(function* () {
       const projectId = yield* resolveProjectTarget(scope, parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
+      const interactionMode = yield* resolveInteractionMode(
+        limits.interactionMode,
+        input.interactionMode,
+      );
       const bindToCurrentThread =
         input.bindToCurrentThread ??
-        (parent !== undefined && parent.thread.projectId === projectId);
+        (parent !== undefined &&
+          parent.thread.projectId === projectId &&
+          parent.thread.interactionMode === interactionMode);
       if (bindToCurrentThread && (parent === undefined || parent.thread.projectId !== projectId)) {
         return yield* failure(
           "invalid_request",
@@ -3070,7 +3077,7 @@ const make = Effect.gen(function* () {
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
         runtimeMode: limits.runtimeMode,
-        interactionMode: limits.interactionMode,
+        interactionMode,
         ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
         createdBy: "agent",
         creationSource: "mcp",
@@ -3192,7 +3199,10 @@ const make = Effect.gen(function* () {
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
           modelSelection: existing.modelSelection,
           runtimeMode: existing.runtimeMode,
-          interactionMode: existing.interactionMode,
+          interactionMode:
+            input.interactionMode === undefined
+              ? existing.interactionMode
+              : yield* resolveInteractionMode(limits.interactionMode, input.interactionMode),
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
         };

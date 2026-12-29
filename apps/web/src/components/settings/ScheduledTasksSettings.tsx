@@ -1,3 +1,4 @@
+import { scheduledPlannerState } from "@t3tools/client-runtime/planner";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -251,6 +252,7 @@ const EMPTY_DRAFT: DraftState = {
   modelSelection: null,
   runtimeMode: "full-access",
   interactionMode: "default",
+  plannerConfirmed: false,
   gateScript: "",
   signatureEnabled: false,
   ...WEBHOOK_SIGNATURE_DEFAULTS,
@@ -1803,6 +1805,12 @@ function ScheduledTaskEditorForm({
   const shownSelection = draft.threadId
     ? boundModelSelection
     : { instanceId: activeInstanceId, model: activeModel };
+  const planner = scheduledPlannerState(
+    draft,
+    providers,
+    shownSelection?.instanceId,
+    liveTask?.lastRunError,
+  );
   const shownInstanceId = shownSelection?.instanceId ?? activeInstanceId;
   const shownModel = shownSelection?.model ?? "";
   const activeEntry = instanceEntries.find((entry) => entry.instanceId === activeInstanceId);
@@ -1924,7 +1932,7 @@ function ScheduledTaskEditorForm({
       runtimeMode:
         clampManagedRuntimeMode(environment?.serverConfig?.managedPolicy, draft.runtimeMode) ??
         draft.runtimeMode,
-      interactionMode: draft.interactionMode,
+      ...planner.turn,
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: "web",
     };
@@ -2262,6 +2270,44 @@ function ScheduledTaskEditorForm({
               ) : null}
             </div>
           </Field>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-4">
+              <Label htmlFor="scheduled-task-planning">
+                <T>Plan a new idea</T>
+              </Label>
+              <Switch
+                id="scheduled-task-planning"
+                checked={draft.interactionMode === "plan"}
+                onCheckedChange={(planning) =>
+                  setDraft((current) => ({
+                    ...current,
+                    interactionMode: planning ? "plan" : "default",
+                    plannerConfirmed: false,
+                  }))
+                }
+              />
+            </div>
+            {planner.notice && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {messages(planner.notice)}
+              </p>
+            )}
+            {planner.confirmation && (
+              <div className="flex items-center justify-between gap-4">
+                <Label htmlFor="scheduled-task-planning-warning">
+                  {messages(planner.confirmation)}
+                </Label>
+                <Switch
+                  id="scheduled-task-planning-warning"
+                  checked={draft.plannerConfirmed}
+                  onCheckedChange={(plannerConfirmed) =>
+                    setDraft((current) => ({ ...current, plannerConfirmed }))
+                  }
+                />
+              </div>
+            )}
+          </div>
 
           <div className="space-y-3">
             {task?.schedule.type === "interval" &&

@@ -2047,9 +2047,10 @@ function ThreadDetailBody(
                 <McpServerIconsProvider environmentId={props.environmentId}>
                   <PlannerReviewContext
                     value={
-                      planning && projection && !disabled && !running && canApprove
+                      planning && projection && !disabled && !running && nextProtection
                         ? {
                             projection,
+                            canApprove,
                             approve: (ref) => void changePlanner(ref),
                             adjust: () => composerEditorRef.current?.focus(),
                           }

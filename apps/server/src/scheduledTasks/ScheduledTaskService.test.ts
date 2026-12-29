@@ -50,6 +50,68 @@ import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
+it.effect("planner scheduled runs require a human after protection loss", () =>
+  Effect.gen(function* () {
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test" };
+    const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+    let protectedWorkspace = true;
+    const launches: Array<[string, string | undefined]> = [];
+    const layer = makeScheduledTaskServiceLayer({
+      adapters: [
+        {
+          ...makeCapturingCodexAdapter(turns, { modelSelection, response: "Review" }),
+          canEnforcePlannerReadOnly: () => protectedWorkspace,
+        },
+      ],
+      decorateLaunch: (real) => ({
+        ...real,
+        launch: (input) =>
+          Effect.sync(() => {
+            launches.push([input.interactionMode, input.plannerProtection]);
+            return makeStubLaunchResult(ThreadId.make("scheduled"), input);
+          }),
+      }),
+    });
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input: ScheduledTaskUpsertInput = {
+        title: "Review",
+        prompt: "Plan a migration",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project"),
+        threadMode: "new_thread",
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "plan",
+        plannerProtection: "read-only",
+      };
+      const { task: stored } = yield* service.upsert(input);
+      const id = stored.id;
+      assert.equal(stored.interactionMode, "plan");
+      yield* service.runNow({ id });
+      assert.deepEqual(launches.splice(0), [["plan", "read-only"]]);
+      protectedWorkspace = false;
+      const blocked = yield* service.runNow({ id });
+      assert.lengthOf(launches, 0);
+      assert.lengthOf(yield* Ref.get(turns), 0);
+      assert.equal(blocked.task.lastRunStatus, "failed");
+      assert.include(blocked.task.lastRunError ?? "", "warning");
+      yield* service.upsert({ ...input, id, plannerProtection: "advisory" });
+      yield* service.runNow({ id });
+      assert.deepEqual(launches, [["plan", "advisory"]]);
+      const { task: ordinary } = yield* service.upsert({ ...input, interactionMode: "default" });
+      assert.isUndefined(ordinary.plannerProtection);
+      yield* service.runNow({ id: ordinary.id });
+      assert.deepEqual(launches, [
+        ["plan", "advisory"],
+        ["default", undefined],
+      ]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 const awaitRunningTurn = (
   threadManagement: ThreadManagementService.ThreadManagementService["Service"],
   threadId: ThreadId,
@@ -88,6 +150,47 @@ const seedThread = (
       ],
     });
   });
+
+it.effect("a bound planner needs its own confirmation and never sends into regular chat", () =>
+  Effect.gen(function* () {
+    const service = yield* ScheduledTaskService.ScheduledTaskService;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const projectId = ProjectId.make("project:test");
+    const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "test" };
+    const threadId = ThreadId.make("thread:planning");
+    yield* seedThread(threadId, projectId, {
+      modelSelection,
+      interactionMode: "plan",
+      plannerProtection: "advisory",
+    });
+    const input: ScheduledTaskUpsertInput = {
+      title: "Review",
+      prompt: "Plan a migration",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 60_000 },
+      projectId,
+      threadId,
+      modelSelection,
+      workspaceStrategy: { type: "root" },
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+    };
+    const {
+      task: { id },
+    } = yield* service.upsert(input);
+    assert.isNull((yield* service.runNow({ id })).threadId);
+    assert.isEmpty((yield* threads.getThreadRecords(threadId, ["runs"])).runs);
+    yield* service.upsert({ ...input, id, plannerProtection: "advisory" });
+    assert.equal((yield* service.runNow({ id })).threadId, threadId);
+    const planned = yield* threads.getThreadRecords(threadId, ["runs"]);
+    assert.equal(planned.runs[0]?.plannerProtection, "advisory");
+    const normal = ThreadId.make("thread:regular");
+    yield* seedThread(normal, projectId, { modelSelection, interactionMode: "default" });
+    yield* service.upsert({ ...input, id, threadId: normal, plannerProtection: "advisory" });
+    assert.isNull((yield* service.runNow({ id })).threadId);
+    assert.isEmpty((yield* threads.getThreadRecords(normal, ["runs"])).runs);
+  }).pipe(Effect.provide(makeScheduledTaskServiceLayer())),
+);
 
 const insertRow = (
   sql: SqlClient.SqlClient,

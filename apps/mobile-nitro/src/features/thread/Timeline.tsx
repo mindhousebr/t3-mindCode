@@ -1927,8 +1927,16 @@ function ProposedPlan(props: {
         />
         {review && ref ? (
           <View layout={{ gap: 8 }}>
-            <Button label={m(msg("Request changes"))} tone="secondary" onPress={review.adjust} />
-            <Button label={m(msg("Approve and execute"))} onPress={() => review.approve(ref)} />
+            <Button
+              label={m(msg({ context: "proposed plan" })`Request changes`)}
+              tone="secondary"
+              onPress={review.adjust}
+            />
+            <Button
+              label={m(msg("Approve and execute"))}
+              disabled={!review.canApprove}
+              onPress={() => review.approve(ref)}
+            />
           </View>
         ) : null}
         <View layout={{ flexDirection: "row" }}>

@@ -12,6 +12,7 @@ export const plannerPendingAtom = (ref: ThreadRef) => pending(scopedThreadKey(re
 
 export type PlannerReviewActions = {
   readonly projection: ThreadOutline;
+  readonly canApprove: boolean;
   readonly approve: (ref: PlannerRef) => void;
   readonly adjust: () => void;
 };

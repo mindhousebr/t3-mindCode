@@ -75,8 +75,16 @@ export function ProposedPlanCard(props: {
       {props.renderMarkdown(stripDisplayedPlanMarkdown(props.item.markdown))}
       {review && ref ? (
         <View className="gap-2">
-          <Button label={gt`Request changes`} tone="secondary" onPress={review.adjust} />
-          <Button label={gt`Approve and execute`} onPress={() => review.approve(ref)} />
+          <Button
+            label={gt({ context: "proposed plan" })`Request changes`}
+            tone="secondary"
+            onPress={review.adjust}
+          />
+          <Button
+            label={gt`Approve and execute`}
+            disabled={!review.canApprove}
+            onPress={() => review.approve(ref)}
+          />
         </View>
       ) : null}
       <View className="flex-row">

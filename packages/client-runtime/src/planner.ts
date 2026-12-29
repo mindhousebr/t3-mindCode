@@ -8,6 +8,7 @@ import type { PlannerProtection, PlannerRef, PlannerReview } from "@t3tools/cont
 import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
 import { mustPausePlanner } from "@t3tools/shared/planner";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { SCHEDULED_PLANNER_WARNING } from "@t3tools/contracts/scheduledTask";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 
@@ -38,6 +39,38 @@ export function plannerTurn(
     runtime?.providerInstanceId === instanceId ? runtime?.lastErrorCode : null,
   );
   return { interactionMode, ...(plannerProtection ? { plannerProtection } : {}) };
+}
+
+export function scheduledPlannerState(
+  draft: { interactionMode: ProviderInteractionMode; plannerConfirmed: boolean },
+  providers: readonly PlannerProvider[] | null | undefined,
+  instanceId: ProviderInstanceId | null | undefined,
+  lastRunError: string | null | undefined,
+) {
+  const { interactionMode, plannerConfirmed } = draft;
+  const { plannerProtection: advertised } = plannerTurn(interactionMode, providers, instanceId);
+  const plannerProtection =
+    advertised && lastRunError === SCHEDULED_PLANNER_WARNING ? "advisory" : advertised;
+  return {
+    turn: {
+      interactionMode,
+      ...(plannerProtection === "read-only" || (plannerProtection && plannerConfirmed)
+        ? { plannerProtection }
+        : {}),
+    },
+    notice:
+      interactionMode !== "plan"
+        ? null
+        : plannerProtection === "read-only"
+          ? msg("Read-only")
+          : !plannerProtection
+            ? msg("Choose an agent that supports proposed plans.")
+            : msg("The agent was told to wait for your approval, but can still change files."),
+    confirmation:
+      plannerProtection === "advisory"
+        ? msg("Allow scheduled planning despite this warning")
+        : null,
+  };
 }
 
 // Approval runs on the saved thread model. Switching provider instances waits for the next send.

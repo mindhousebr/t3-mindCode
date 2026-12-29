@@ -16,6 +16,7 @@ import {
   OrchestrationV2ThreadReference,
 } from "@t3tools/contracts/orchestrationV2";
 import {
+  SCHEDULED_PLANNER_WARNING,
   ScheduledTask,
   ScheduledTaskError,
   ScheduledTaskWebhookDeliveryId,
@@ -64,6 +65,8 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as RuntimePolicy from "../orchestration-v2/RuntimePolicy.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
@@ -128,6 +131,7 @@ const directRunCommandIds = (taskId: ScheduledTaskId, startedAt: DateTime.DateTi
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isPlannerPolicyError = Schema.is(RuntimePolicy.PlannerPolicyError);
 const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const GATE_TIMEOUT = "60 seconds";
@@ -282,6 +286,7 @@ interface ScheduledTaskRow {
   readonly model_selection_json: string;
   readonly runtime_mode: string;
   readonly interaction_mode: string;
+  readonly planner_protection: string | null;
   readonly created_by: string;
   readonly creation_source: string;
   readonly created_from_json: string | null;
@@ -455,6 +460,9 @@ function errorMessage(error: unknown): string {
 
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
+  if (isPlannerPolicyError(failure) && failure.reason === "warning-required") {
+    return SCHEDULED_PLANNER_WARNING;
+  }
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
   if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
     return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
@@ -511,6 +519,7 @@ const decodeRow = Effect.fnUntraced(
       modelSelection,
       runtimeMode: row.runtime_mode,
       interactionMode: row.interaction_mode,
+      ...(row.planner_protection === null ? {} : { plannerProtection: row.planner_protection }),
       createdBy: row.created_by,
       creationSource: row.creation_source,
       ...(row.created_from_json === null
@@ -585,6 +594,8 @@ export const layer = Layer.effect(
     const random = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const mac = yield* Mac.Mac;
+    const adapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+    const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const serviceScope = yield* Effect.scope;
@@ -650,6 +661,28 @@ export const layer = Layer.effect(
       Effect.asVoid,
     );
 
+    const planningGrant = Effect.fn("ScheduledTaskService.planningGrant")(function* (
+      task: ScheduledTask,
+    ) {
+      if (task.interactionMode !== "plan") return {};
+      const thread =
+        task.threadId === null
+          ? null
+          : (yield* threadManagement.getThreadRecords(task.threadId, [])).thread;
+      const model = thread?.modelSelection ?? task.modelSelection;
+      // A new checkout does not exist yet. Dispatch checks the resolved workspace policy again.
+      const policy = thread
+        ? yield* runtimePolicy.resolve({ thread, modelSelection: model, includeWorkspace: false })
+        : { runtimeMode: task.runtimeMode, interactionMode: task.interactionMode, cwd: null };
+      const planner = yield* RuntimePolicy.resolvePlannerTurn(
+        adapters,
+        model,
+        policy,
+        task.plannerProtection,
+      );
+      return { plannerProtection: planner.protection };
+    });
+
     const selectAllRows = () =>
       sql<ScheduledTaskRow>`
       SELECT
@@ -666,6 +699,7 @@ export const layer = Layer.effect(
         model_selection_json,
         runtime_mode,
         interaction_mode,
+        planner_protection,
         created_by,
         creation_source,
         created_from_json,
@@ -713,6 +747,7 @@ export const layer = Layer.effect(
         model_selection_json,
         runtime_mode,
         interaction_mode,
+        planner_protection,
         created_by,
         creation_source,
         created_from_json,
@@ -823,6 +858,7 @@ export const layer = Layer.effect(
           model_selection_json,
           runtime_mode,
           interaction_mode,
+          planner_protection,
           created_by,
           creation_source,
           created_from_json,
@@ -851,6 +887,7 @@ export const layer = Layer.effect(
           ${JSON.stringify(task.modelSelection)},
           ${task.runtimeMode},
           ${task.interactionMode},
+          ${task.plannerProtection ?? null},
           ${task.createdBy},
           ${task.creationSource},
           ${task.createdFrom === undefined ? null : JSON.stringify(task.createdFrom)},
@@ -886,6 +923,7 @@ export const layer = Layer.effect(
           model_selection_json = excluded.model_selection_json,
           runtime_mode = excluded.runtime_mode,
           interaction_mode = excluded.interaction_mode,
+          planner_protection = excluded.planner_protection,
           gate_script = excluded.gate_script,
           updated_at = excluded.updated_at,
           -- Keep a next_run_at that a finishing run moved during this save, unless
@@ -1708,6 +1746,7 @@ export const layer = Layer.effect(
           threadId: ThreadId,
           projectId: ProjectId,
           retries: number,
+          grant: Pick<ThreadManagementService.ThreadManagementSendInput, "plannerProtection">,
         ): ReturnType<typeof threadManagement.sendToThread> =>
           threadManagement
             .sendToThread({
@@ -1715,6 +1754,7 @@ export const layer = Layer.effect(
               commandId,
               threadId,
               messageId,
+              ...grant,
               scheduledTaskId: active.id,
               text: prompt,
               attachments: [],
@@ -1733,54 +1773,47 @@ export const layer = Layer.effect(
                         Effect.flatMap((shell) =>
                           shell === null || shell.projectId === projectId
                             ? Effect.fail(error)
-                            : sendBound(threadId, shell.projectId, retries - 1),
+                            : sendBound(threadId, shell.projectId, retries - 1, grant),
                         ),
                       ),
               }),
             );
 
         // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const dispatch =
-          boundThreadId === null
-            ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
-                  Effect.flatMap((workspaceStrategy) =>
-                    threadLaunch.launch({
-                      commandId,
-                      projectId: active.projectId,
-                      title: active.title,
-                      titleRenamed: true,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    }),
-                  ),
-                  Effect.map((launched) => launched.threadId),
-                  Effect.tap((threadId) =>
-                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                  ),
-                  Effect.map((threadId) => ({ threadId, queued: false })),
-                ),
-              )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                sendBound(boundThreadId, active.projectId, 2).pipe(
-                  Effect.map((sent) => ({
-                    threadId: boundThreadId,
-                    queued: sent.delivery === "queued",
-                  })),
-                ),
-              );
+        const dispatch = yield* Effect.exit(
+          Effect.gen(function* () {
+            const grant = yield* planningGrant(active);
+            if (boundThreadId !== null) {
+              const sent = yield* sendBound(boundThreadId, active.projectId, 2, grant);
+              return { threadId: boundThreadId, queued: sent.delivery === "queued" };
+            }
+            const workspaceStrategy = yield* resolveWorkspaceStrategy(
+              active.projectId,
+              active.workspaceStrategy,
+            );
+            const { threadId } = yield* threadLaunch.launch({
+              commandId,
+              projectId: active.projectId,
+              title: active.title,
+              titleRenamed: true,
+              modelSelection: active.modelSelection,
+              runtimeMode: active.runtimeMode,
+              interactionMode: active.interactionMode,
+              ...grant,
+              workspaceStrategy,
+              initialMessage: {
+                messageId,
+                scheduledTaskId: active.id,
+                text: prompt,
+                attachments: [],
+              },
+              createdBy: active.createdBy,
+              creationSource: active.creationSource,
+            });
+            if (threadMode !== "new_thread") yield* bindThread(active, threadId);
+            return { threadId, queued: false };
+          }),
+        );
 
         // A lost reply can hide a committed command. Check on the writer so a reader
         // failure cannot strand an immediate delivery's replay key without a retry window.
@@ -2503,6 +2536,9 @@ export const layer = Layer.effect(
         modelSelection: input.modelSelection,
         runtimeMode: input.runtimeMode,
         interactionMode: input.interactionMode,
+        ...(input.interactionMode === "plan" && input.plannerProtection
+          ? { plannerProtection: input.plannerProtection }
+          : {}),
         createdBy: existingTask?.createdBy ?? initial?.createdBy ?? input.createdBy ?? "user",
         creationSource: input.creationSource ?? "web",
         ...(createdFrom === undefined ? {} : { createdFrom }),

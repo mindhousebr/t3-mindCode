@@ -1518,9 +1518,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         />
         <PlannerReviewContext.Provider
           value={
-            planning && projection && !plannerDisabled && !plannerBusy && canApprove
+            planning && projection && !plannerDisabled && !plannerBusy && nextProtection
               ? {
                   projection,
+                  canApprove,
                   approve: (ref) => void changePlanner(ref),
                   adjust: () => focusThreadComposer(threadRef),
                 }

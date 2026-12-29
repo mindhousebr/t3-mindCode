@@ -1,3 +1,4 @@
+import { scheduledPlannerState } from "@t3tools/client-runtime/planner";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -37,7 +38,6 @@ import {
   clampManagedRuntimeMode,
   managedRuntimeModeDenial,
 } from "@t3tools/contracts/managedPolicy";
-import { DEFAULT_PROVIDER_INTERACTION_MODE } from "@t3tools/contracts/providerPolicy";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
@@ -562,6 +562,12 @@ function ScheduledTaskEditor(props: {
   // Bound runs use the thread's current model, so the locked row shows that one.
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
+  const planner = scheduledPlannerState(
+    draft,
+    config?.providers,
+    shownSelection?.instanceId,
+    task?.lastRunError,
+  );
   const modelOptions = buildModelOptions(config, shownSelection, draft.projectId);
   const modelLabel =
     findModelOption(config, modelOptions, shownSelection)?.label ??
@@ -745,7 +751,12 @@ function ScheduledTaskEditor(props: {
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,
-      interactionMode: task?.interactionMode ?? DEFAULT_PROVIDER_INTERACTION_MODE,
+      ...scheduledPlannerState(
+        currentDraft,
+        config?.providers,
+        shownSelection?.instanceId,
+        task?.lastRunError,
+      ).turn,
       ...(offersGateScripts ? { gateScript: currentDraft.gateScript.trim() || null } : {}),
       creationSource: task?.creationSource ?? "mobile",
     };
@@ -961,6 +972,59 @@ function ScheduledTaskEditor(props: {
             />
           }
         />
+        <View
+          key="planning"
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 12,
+            minHeight: 52,
+            paddingLeft: 18,
+            paddingRight: 18,
+          }}
+        >
+          <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+            {m(msg("Plan a new idea"))}
+          </Text>
+          <Switch
+            accessibilityTitle={m(msg("Plan a new idea"))}
+            value={draft.interactionMode === "plan"}
+            disabled={disabled}
+            onChange={(planning) =>
+              updateDraft((current) => ({
+                ...current,
+                interactionMode: planning ? "plan" : "default",
+                plannerConfirmed: false,
+              }))
+            }
+          />
+        </View>
+        {planner.notice && <Caption>{m(planner.notice)}</Caption>}
+        {planner.confirmation && (
+          <View
+            key="planning-warning"
+            layout={{
+              flexDirection: "row",
+              alignItems: "center",
+              gap: 12,
+              minHeight: 52,
+              paddingLeft: 18,
+              paddingRight: 18,
+            }}
+          >
+            <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
+              {m(planner.confirmation)}
+            </Text>
+            <Switch
+              accessibilityTitle={m(planner.confirmation)}
+              value={draft.plannerConfirmed}
+              disabled={disabled}
+              onChange={(plannerConfirmed) =>
+                updateDraft((current) => ({ ...current, plannerConfirmed }))
+              }
+            />
+          </View>
+        )}
       </GroupedSection>
       {offersThreadModes || draft.threadMode !== "new_thread" ? (
         <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>

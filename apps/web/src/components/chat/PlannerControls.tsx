@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { plannerProtectionFor } from "@t3tools/client-runtime/planner";
+import type { plannerComposerState } from "@t3tools/client-runtime/planner";
 import type { ThreadOutline } from "@t3tools/client-runtime/state/models";
 import {
   isAtomCommandInterrupted,
@@ -8,7 +8,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PlannerRef } from "@t3tools/contracts/planner";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import type { PlannerReviewActions } from "@t3tools/client-runtime/planner-actions";
 import { T, useGT, useMessages } from "gt-react";
 import { LightbulbIcon } from "lucide-react";
 import { createContext, useState } from "react";
@@ -25,19 +25,14 @@ import { ComposerBanner } from "./ComposerBanner";
 import { ComposerControl } from "./ComposerControl";
 import { draftSendState } from "./chatViewSend";
 
-export const PlannerReviewContext = createContext<{
-  projection: ThreadOutline;
-  approve: (ref: PlannerRef) => void;
-  adjust: () => void;
-} | null>(null);
+export const PlannerReviewContext = createContext<PlannerReviewActions | null>(null);
 
 export function usePlannerControls(input: {
   threadRef: ScopedThreadRef;
   threadKey: string;
   draftId: DraftId | null;
   projection: ThreadOutline | null;
-  provider: ServerProvider | null;
-  lastErrorCode: string | null | undefined;
+  state: ReturnType<typeof plannerComposerState>;
   planning: boolean;
   multiple: boolean;
   canOperate: boolean;
@@ -63,10 +58,10 @@ export function usePlannerControls(input: {
   });
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const pending = pendingKeys.has(threadKey);
-  const protection = plannerProtectionFor(input.provider, input.lastErrorCode);
+  const { threadProtection, nextProtection, readOnly, modelPending, canApprove } = input.state;
   const unavailable = multiple
     ? gt`Choose one agent to plan a new idea.`
-    : !protection
+    : !(planning ? nextProtection : threadProtection)
       ? gt`Choose an agent that supports proposed plans.`
       : null;
   const disabled = !input.canOperate || !permitted || input.busy || pending;
@@ -75,7 +70,7 @@ export function usePlannerControls(input: {
 
   const change = async (approval?: PlannerRef) => {
     const { sendInFlight } = draftSendState(threadKey);
-    if (busy || sendInFlight.current) return;
+    if (busy || sendInFlight.current || (approval && !canApprove)) return;
     if ((!planning || approval) && unavailable) {
       toastManager.add({ type: "info", title: unavailable });
       return;
@@ -103,7 +98,7 @@ export function usePlannerControls(input: {
             input: {
               threadId,
               interactionMode: "plan",
-              ...(protection ? { plannerProtection: protection } : {}),
+              ...(threadProtection ? { plannerProtection: threadProtection } : {}),
             },
           }));
     sendInFlight.current = false;
@@ -127,14 +122,14 @@ export function usePlannerControls(input: {
     void change(ref);
   });
   return {
-    controls: { planning, multiple, busy, protection, unavailable, toggle },
+    controls: { planning, multiple, busy, readOnly, modelPending, unavailable, toggle },
     review:
       planning && projection && !disabled && !input.running && !unavailable
-        ? { projection, approve, adjust: focus }
+        ? { projection, approve, canApprove, adjust: focus }
         : null,
     turn: {
       interactionMode: planning ? ("plan" as const) : ("default" as const),
-      ...(planning && protection ? { plannerProtection: protection } : {}),
+      ...(planning && nextProtection ? { plannerProtection: nextProtection } : {}),
     },
     blockSend,
   };
@@ -173,7 +168,7 @@ export function PlannerButton({
 }
 
 export function PlannerBanner({ planner }: { planner: PlannerControls }) {
-  const readOnly = planner.protection === "read-only";
+  const { readOnly } = planner;
   return (
     <ComposerBanner.Attachment>
       <ComposerBanner.Root variant={readOnly ? "info" : "warning"} density="comfortable">
@@ -193,6 +188,14 @@ export function PlannerBanner({ planner }: { planner: PlannerControls }) {
                 <T>The agent was told to wait for your approval, but can still change files.</T>
               )}
               {planner.unavailable && <span className="block">{planner.unavailable}</span>}
+              {planner.modelPending && !planner.unavailable && (
+                <span className="block">
+                  <T>
+                    To approve, switch back to the current model or send a message with the selected
+                    model.
+                  </T>
+                </span>
+              )}
             </span>
           </ComposerBanner.Content>
           <ComposerBanner.Actions>

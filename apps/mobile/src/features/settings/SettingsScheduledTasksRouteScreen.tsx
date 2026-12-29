@@ -1,3 +1,4 @@
+import { scheduledPlannerState } from "@t3tools/client-runtime/planner";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -737,6 +738,12 @@ function TaskForm({
   // Bound runs use the thread's current model, so the locked row shows that one.
   const shownSelection =
     draft.threadId === null ? draft.modelSelection : (boundThread?.modelSelection ?? null);
+  const planner = scheduledPlannerState(
+    draft,
+    config?.providers,
+    shownSelection?.instanceId,
+    draft.task?.lastRunError,
+  );
   // Includes hidden models so the row can name a task's model that was hidden later.
   const modelOptions = buildModelOptions(
     config,
@@ -883,7 +890,7 @@ function TaskForm({
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,
-      interactionMode: draft.task?.interactionMode ?? "default",
+      ...planner.turn,
       ...(offersGateScripts ? { gateScript: draft.gateScript.trim() || null } : {}),
       creationSource: draft.task?.creationSource ?? "mobile",
     };
@@ -1021,6 +1028,40 @@ function TaskForm({
               saving || dictationPending || environmentUnavailable || draft.threadId !== null
             }
           />
+          <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+            <Text
+              textRole="body"
+              className="min-w-0 flex-1 text-foreground"
+            >{gt`Plan a new idea`}</Text>
+            <ThemedSwitch
+              accessibilityLabel={gt`Plan a new idea`}
+              value={draft.interactionMode === "plan"}
+              onValueChange={(planning) =>
+                setDraft((current) => ({
+                  ...current,
+                  interactionMode: planning ? "plan" : "default",
+                  plannerConfirmed: false,
+                }))
+              }
+            />
+          </View>
+          {planner.notice && (
+            <Text className="px-4 pb-3 text-sm text-foreground-muted">{m(planner.notice)}</Text>
+          )}
+          {planner.confirmation && (
+            <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+              <Text textRole="body" className="min-w-0 flex-1 text-foreground">
+                {m(planner.confirmation)}
+              </Text>
+              <ThemedSwitch
+                accessibilityLabel={m(planner.confirmation)}
+                value={draft.plannerConfirmed}
+                onValueChange={(plannerConfirmed) =>
+                  setDraft((current) => ({ ...current, plannerConfirmed }))
+                }
+              />
+            </View>
+          )}
         </SettingsSection>
 
         {offersThreadModes || draft.threadMode !== "new_thread" ? (

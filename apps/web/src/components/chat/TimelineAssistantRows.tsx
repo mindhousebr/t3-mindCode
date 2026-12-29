@@ -425,6 +425,7 @@ export function ProposedPlanTimelineRow({
     review && ref
       ? {
           adjust: review.adjust,
+          canApprove: review.canApprove,
           approve: () => review.approve(ref),
         }
       : null;

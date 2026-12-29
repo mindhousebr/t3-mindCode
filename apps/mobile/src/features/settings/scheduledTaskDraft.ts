@@ -179,6 +179,8 @@ export type ScheduledTaskDraft = {
   readonly enabled: boolean;
   readonly startFromOrigin: boolean;
   readonly runtimeMode: RuntimeMode;
+  readonly interactionMode: ScheduledTask["interactionMode"];
+  readonly plannerConfirmed: boolean;
   readonly sendMode: ScheduledTaskSendMode;
   readonly gateScript: string;
 };
@@ -211,6 +213,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.enabled,
     draft.startFromOrigin,
     draft.runtimeMode,
+    draft.interactionMode,
+    draft.plannerConfirmed,
     draft.sendMode,
     draft.gateScript,
   ]);
@@ -283,6 +287,8 @@ export function createDraft(
     enabled: true,
     startFromOrigin: true,
     runtimeMode: "full-access",
+    interactionMode: "default",
+    plannerConfirmed: false,
     sendMode: "queue",
     gateScript: "",
   };
@@ -302,6 +308,8 @@ export function editDraft(task: ScheduledTask): ScheduledTaskDraft {
     ...workspaceDraft(task.workspaceStrategy),
     enabled: task.enabled,
     runtimeMode: task.runtimeMode,
+    interactionMode: task.interactionMode,
+    plannerConfirmed: task.plannerProtection === "advisory",
     sendMode: task.sendMode,
     gateScript: task.gateScript ?? "",
   };

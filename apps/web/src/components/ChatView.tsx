@@ -102,7 +102,11 @@ import {
   WORKSPACE_MISSING_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { plannerSendNeedsConfirmation, type PlannerTurn } from "@t3tools/client-runtime/planner";
+import {
+  plannerComposerState,
+  plannerSendNeedsConfirmation,
+  type PlannerTurn,
+} from "@t3tools/client-runtime/planner";
 import { PlannerButton, PlannerReviewContext, usePlannerControls } from "./chat/PlannerControls";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
@@ -2246,6 +2250,13 @@ export default function ChatView(props: ChatViewProps) {
 
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
+  const pendingHandoffSelection =
+    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
+    composerThreadModelSelection;
+  const plannerSelection =
+    isLocalDraftThread && pendingHandoffSelection?.instanceId !== activeProviderInstanceId
+      ? draftModelResolution?.selection
+      : pendingHandoffSelection;
   const planner = usePlannerControls({
     threadRef: routeThreadRef,
     threadKey: routeThreadKey,
@@ -2253,11 +2264,12 @@ export default function ChatView(props: ChatViewProps) {
     projection: serverProjection,
     planning:
       (serverProjection?.thread.interactionMode ?? activeThread?.interactionMode) === "plan",
-    provider: activeProviderStatus,
-    lastErrorCode:
-      activeRuntime?.providerInstanceId === activeProviderInstanceId
-        ? activeRuntime?.lastErrorCode
-        : null,
+    state: plannerComposerState({
+      providers: providerStatuses,
+      runtime: activeRuntime,
+      threadModel: serverProjection?.thread.modelSelection ?? plannerSelection,
+      nextModel: plannerSelection,
+    }),
     multiple: multipleModelSelections !== null,
     canOperate:
       canOperateThread &&
@@ -3092,9 +3104,6 @@ export default function ChatView(props: ChatViewProps) {
     activeMessageCount > 0 && serverConfig?.environment.capabilities.freshContext === true;
   const freshSessionArmed = useFreshSessionArmed(routeThreadKey);
   const freshSessionPending = freshSessionAvailable && freshSessionArmed;
-  const pendingHandoffSelection =
-    (composerModelSelectionApplies ? composerSelectedModelSelection : null) ??
-    composerThreadModelSelection;
   const pendingHandoffSelectionUsable = providerInstanceEntries.some(
     (entry) =>
       entry.instanceId === pendingHandoffSelection?.instanceId &&

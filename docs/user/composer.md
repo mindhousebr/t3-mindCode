@@ -2,6 +2,18 @@
 
 Use the composer to send prompts, attach files, reference threads or pull requests, invoke skills, and steer or queue follow-ups.
 
+## Plan a new idea
+
+Choose **Plan a new idea** in the composer or command palette. With the composer focused, you can also press `Shift+Tab` on a physical keyboard. You can change this shortcut in **Settings → Keybindings**. Lists, code blocks and open menus keep their usual keyboard controls.
+
+Use one agent at a time. Your draft, attachments, model and permissions stay in place. Check the [file protection notice](./permission-modes.md#file-protection-while-planning), then send your idea. The agent explores the project and asks one question at a time as needed. Choose an option or write your own answer. A detailed request can go straight to a **Proposed plan**.
+
+Ask a question in chat, quote a passage or select **Request changes** and describe the adjustment. Approval pauses while the agent replies. If the scope changes, review the updated plan. You can leave it pending and return on another device.
+
+Choose **Approve and execute** on the current proposal to begin implementation in the same thread. Typing “yes” or letting the agent make decisions for you never approves a plan. **Exit planning** returns to regular chat without starting implementation. You can start planning again in the same thread.
+
+You can also turn on **Plan a new idea** when creating or editing a scheduled task. A task that posts to an existing thread needs that thread to be in planning mode. After approval or exit, reopen planning there or choose a new thread for each run. Only a person can approve a proposal.
+
 ## Limits and large pastes
 
 - **Message length**: Up to 120,000 characters.

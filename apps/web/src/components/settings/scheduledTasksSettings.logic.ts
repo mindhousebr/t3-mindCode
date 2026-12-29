@@ -142,6 +142,7 @@ export interface DraftState extends WebhookDedupeDraft {
   readonly modelSelection: ModelSelection | null;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly plannerConfirmed: boolean;
   readonly gateScript: string;
   readonly signatureEnabled: boolean;
   readonly signatureHeader: string;
@@ -349,6 +350,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
     modelSelection: task.modelSelection,
     runtimeMode: task.runtimeMode,
     interactionMode: task.interactionMode,
+    plannerConfirmed: task.plannerProtection === "advisory",
     gateScript: task.gateScript ?? "",
     ...(schedule.type === "webhook" && schedule.signature !== null
       ? {

@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
@@ -41,6 +41,35 @@ const fixture = Effect.gen(function* () {
   });
   return { schedules, id: task.id };
 });
+
+it.effect(
+  "an MCP schedule edit cannot claim or reuse a person's planning warning confirmation",
+  () =>
+    Effect.gen(function* () {
+      const { schedules, id } = yield* fixture;
+      const mcp = yield* Mcp.OrchestratorMcpService.pipe(Effect.provide(Mcp.layer));
+      const forged = {
+        scheduledTaskId: id,
+        interactionMode: "plan",
+        plannerProtection: "advisory",
+      } as const;
+      yield* mcp.updateScheduledTask(client, forged);
+      const [planned] = (yield* schedules.list()).tasks;
+      assert.isDefined(planned);
+      expect(planned.interactionMode).toBe("plan");
+      expect(planned.plannerProtection).toBeUndefined();
+      yield* schedules.upsert({ ...planned, plannerProtection: "advisory" });
+      yield* mcp.updateScheduledTask(client, { scheduledTaskId: id, prompt: "Revised request" });
+      const [revised] = (yield* schedules.list()).tasks;
+      expect(revised).toMatchObject({
+        interactionMode: "plan",
+        prompt: "Revised request",
+      });
+      expect(revised?.plannerProtection).toBeUndefined();
+      yield* mcp.updateScheduledTask(client, { scheduledTaskId: id, interactionMode: "inherit" });
+      expect((yield* schedules.list()).tasks[0]?.interactionMode).toBe("default");
+    }).pipe(Effect.provide(layerCore)),
+);
 
 it.effect("an MCP edit cannot recreate a concurrently deleted schedule", () =>
   Effect.gen(function* () {
