@@ -8825,6 +8825,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const context = yield* activeContext;
           const request = yield* makeRequest(context);
+          if (
+            ProviderAdapter.needsPlannerQuestionFallback(context.input.appThread, request.questions)
+          )
+            return;
           yield* closeTextStreams(context);
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver,
@@ -8958,6 +8962,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             ).pipe(
               Effect.flatMap((pending) => {
                 if (Option.isNone(pending)) return Effect.never;
+                if (!pending.value)
+                  return Effect.succeed({ answers: null, acknowledgeNativeResponse: Effect.void });
                 const { answers, requestId } = pending.value;
                 return Deferred.await(answers).pipe(
                   Effect.flatMap((result) =>

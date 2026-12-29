@@ -2547,6 +2547,18 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         ) {
           if (pendingRequestsByNativeId.has(nativeRequestId)) return;
           const { state, turn, subagent } = owner;
+          if (
+            request.type === "question" &&
+            ProviderAdapter.needsPlannerQuestionFallback(
+              turn.appThread,
+              requestQuestions(request.value),
+            )
+          ) {
+            yield* sdkCall("question.reject", { requestID: nativeRequestId }, (signal) =>
+              client.question.reject({ requestID: nativeRequestId }, { signal }),
+            ).pipe(Effect.timeout("10 seconds"));
+            return;
+          }
           const now = yield* DateTime.now;
           const requestId = yield* idAllocator.allocate.runtimeRequest({
             driver: OPENCODE_PROVIDER,

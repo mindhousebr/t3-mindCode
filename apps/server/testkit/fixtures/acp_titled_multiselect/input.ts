@@ -9,7 +9,7 @@ export const ACP_TITLED_MULTISELECT_PROMPT =
  */
 export function acpTitledMultiSelectInput(): OrchestratorFixtureInput {
   return {
-    interactionMode: "plan",
+    interactionMode: "default",
     steps: [
       { type: "message", text: ACP_TITLED_MULTISELECT_PROMPT },
       {

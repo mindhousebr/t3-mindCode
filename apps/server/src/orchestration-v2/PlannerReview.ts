@@ -55,7 +55,7 @@ export interface PlannerResult {
 
 // Native plan ids may repeat across runs, and even a streaming snapshot can say "active".
 // Only the matching, finished root card proves that its body is complete.
-export function makePlannerTurn(run: OrchestrationV2Run) {
+export function makePlannerTurn(run: OrchestrationV2Run, ref: PlannerRef | undefined) {
   let proposal: Proposal | undefined;
   let card: Card | undefined;
   let envelope: { turnId: ProviderTurnId; reply: PlannerReply } | undefined;
@@ -107,7 +107,11 @@ export function makePlannerTurn(run: OrchestrationV2Run) {
       )
         return;
       const reply = decodePlannerReply(body);
-      if (!reply)
+      if (
+        !reply ||
+        (reply.kind === "unchanged" &&
+          (reply.ref.planId !== ref?.planId || reply.ref.revision !== ref.revision))
+      )
         return {
           ...event,
           turnItem: {

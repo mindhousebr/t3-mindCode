@@ -1729,6 +1729,15 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       ) {
         if (input.type === "request") {
           const { request } = input;
+          if (
+            state.turn &&
+            request.item.type === "user_input_request" &&
+            ProviderAdapter.needsPlannerQuestionFallback(
+              state.turn.input.appThread,
+              request.item.questions,
+            )
+          )
+            return request.cancel();
           const asked = ({ tools }: CopilotLane) =>
             (request.toolCallId !== undefined && tools.has(request.toolCallId)) ||
             (request.mcpServer !== undefined &&

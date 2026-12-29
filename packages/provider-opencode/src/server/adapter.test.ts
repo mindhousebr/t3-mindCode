@@ -1455,6 +1455,27 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         });
         assert.deepInclude(delivered, { requestID: "question", answers: [["Tea", "Water"]] });
 
+        let rejected: unknown;
+        const planning = yield* openHarness({
+          suffix: "planning",
+          interactionMode: "plan",
+          sdk: { question: { reject: async (i: unknown) => ((rejected = i), ok(true)) } },
+        });
+        const planningTurn = yield* planning.thread.startTurn("plan", {
+          runtimePolicy: { interactionMode: "default" },
+        });
+        yield* planning.push(
+          ev.question("closed", "root", { custom: false }),
+          ev.question("open", "root", { custom: true }),
+        );
+        const native = yield* planningTurn.awaitRequest();
+        assert.deepEqual(rejected, { requestID: "closed" });
+        assert.equal(native.nativeRequestRef?.nativeId, "open");
+        assert.lengthOf(
+          planning.harness.turnItems().filter((item) => item.type === "user_input_request"),
+          1,
+        );
+
         const { harness, thread, push } = yield* openHarness({ suffix: "tool-lifecycle" });
         yield* thread.startTurn("hello");
         const errSt = (

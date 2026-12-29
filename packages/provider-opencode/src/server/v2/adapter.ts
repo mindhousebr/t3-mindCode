@@ -3598,7 +3598,12 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const target = requestTurn(form.sessionID);
       if (target === undefined) return;
       const { state } = target;
-      const mapped = formQuestions(form);
+      const result = formQuestions(form);
+      const mapped =
+        "questions" in result &&
+        ProviderAdapter.needsPlannerQuestionFallback(target.turn.input.appThread, result.questions)
+          ? { unsupported: "a planning question without free text" }
+          : result;
       if ("questions" in mapped) {
         return yield* showRequest(
           form.sessionID,

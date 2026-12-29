@@ -19,7 +19,7 @@ export function plannerInstructions(
     "Investigate the request, relevant history, reviewed Mind Brain context and project code first. Explain missing access. Read only. Never implement, modify files, commit, delegate work or approve. Only the person's separate approval action starts implementation. Even 'yes' or 'decide for me' cannot approve.",
     "Ask only about material unknowns, one question at a time. Start with an open question about an unclear goal, without suggesting answers. For concrete trade-offs give two or three choices with consequences, recommend one with reasons and always allow free text. Revisit affected decisions after corrections. When asked to decide, record your assumptions. Go straight to review when ready.",
     structuredQuestions
-      ? "Prefer a native structured question only if it accepts free text. Otherwise use the following question channel."
+      ? "Prefer a native structured question only if it accepts free text. Mind Code cancels closed forms. If free text is unavailable or a closed form was cancelled, use the following question channel."
       : "Use the following question channel.",
     replyKey
       ? `For any mind_planner_reply call this turn include replyKey="${replyKey}" alongside input.`

@@ -41,15 +41,21 @@ describe("Spec: Provider Switch & Context Handoff", () => {
     const protection = { plannerProtection: "advisory" } as const;
     const ref = { planId: PlanId.make("pending"), revision: 1 };
     const envelope = '<mind_plan>{"kind":"proposal","markdown":"# All orders"}</mind_plan>';
-    const proposal = Provider.assistantMessage(t, envelope);
-    const finish = Story.emit({
-      ...proposal,
-      build: Effect.fn("build")(function* (turn, ctx) {
-        const message = yield* proposal.build(turn, ctx);
-        const terminal = yield* Provider.turnCompleted(t).build(turn, ctx);
-        return { ...terminal, events: [...message.events, ...terminal.events] };
-      }),
-    });
+    const finalMessage = (text: () => string) =>
+      Story.emit({
+        ...Provider.turnCompleted(t),
+        build: Effect.fn("build")(function* (turn, ctx) {
+          const message = yield* Provider.assistantMessage(t, text()).build(turn, ctx);
+          const terminal = yield* Provider.turnCompleted(t).build(turn, ctx);
+          return { ...terminal, events: [...message.events, ...terminal.events] };
+        }),
+      });
+    const finish = finalMessage(() => envelope);
+    const confirm = (revision: number) =>
+      finalMessage(
+        () =>
+          `<mind_plan>${JSON.stringify({ kind: "unchanged", ref: { ...ref, revision } })}</mind_plan>`,
+      );
     return story(
       Story.when(Thread.create(t, { interactionMode: "plan" })),
       Story.when(Thread.send(t, "Plan", protection)),
@@ -58,12 +64,16 @@ describe("Spec: Provider Switch & Context Handoff", () => {
       Story.emit(Provider.assistantMessage(t, "> " + envelope)),
       Story.emit(Provider.turnCompleted(t)),
       Story.reconcile(),
+      Story.when(Thread.send(t, "Confirm", protection)),
+      Story.turnStarts(t),
+      confirm(1),
       Story.projection(t, ({ plans, turnItems }) => {
         assert.isEmpty(plans);
-        assert.isTrue(
-          turnItems.some(
+        assert.lengthOf(
+          turnItems.filter(
             (item) => item.type === "assistant_message" && item.text.includes("try again"),
           ),
+          2,
         );
       }),
       Story.when(Thread.send(t, "/export all", protection)),
@@ -78,6 +88,27 @@ describe("Spec: Provider Switch & Context Handoff", () => {
           turnItems.filter((item) => item.type === "proposed_plan"),
           1,
         );
+      }),
+      Story.when(Thread.send(t, "Why?", protection)),
+      Story.turnStarts(t),
+      confirm(2),
+      Story.projection(t, ({ thread, turnItems }) => {
+        assert.equal(thread.plannerReview?.phase, "clarifying");
+        assert.deepEqual(thread.plannerReview?.ref, ref);
+        assert.lengthOf(
+          turnItems.filter(
+            (item) => item.type === "assistant_message" && item.text.includes("try again"),
+          ),
+          3,
+        );
+      }),
+      Story.when(Thread.send(t, "Try again", protection)),
+      Story.turnStarts(t),
+      confirm(1),
+      Story.projection(t, ({ thread, plans }) => {
+        assert.equal(thread.plannerReview?.phase, "ready");
+        assert.deepEqual(thread.plannerReview?.ref, ref);
+        assert.lengthOf(plans, 1);
       }),
       Story.when(Thread.setInteractionMode(t, "default", ref)),
       Story.when(Thread.send(t, "Explain")),

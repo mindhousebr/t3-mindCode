@@ -4656,6 +4656,7 @@ describe("AcpAdapter", () => {
         const runForm = Effect.fn("runForm")(function* (
           requestedSchema: FormSchema,
           opts: {
+            readonly planning?: boolean;
             readonly runtimeMode?: RuntimeMode;
             readonly meta?: EffectAcpSchema.CreateElicitationRequest["_meta"];
             readonly answer?: (
@@ -4665,6 +4666,7 @@ describe("AcpAdapter", () => {
         ) {
           let response: EffectAcpSchema.CreateElicitationResponse | undefined;
           const acp = yield* openAcpHarness({
+            interactionMode: opts.planning ? "plan" : "default",
             runtimeMode: opts.runtimeMode ?? "approval-required",
             runtime: {
               onPrompt: Effect.fn("form.onPrompt")(function* (_p, _o, ctrl) {
@@ -4679,7 +4681,10 @@ describe("AcpAdapter", () => {
               }),
             },
           });
-          const t1 = yield* acp.thread.startTurn("go");
+          // The skill route keeps the app in plan mode while the adapter uses its default mode.
+          const t1 = yield* acp.thread.startTurn("go", {
+            runtimePolicy: { interactionMode: "default" },
+          });
           const first = yield* acp.harness.awaitEvent(
             (
               e,
@@ -4702,8 +4707,30 @@ describe("AcpAdapter", () => {
             });
             yield* t1.awaitTerminal();
           }
-          return { response, requests: acp.eventsOf("runtime_request.updated") };
+          return {
+            response,
+            requests: acp.eventsOf("runtime_request.updated"),
+            items: acp.items(),
+          };
         });
+
+        const choice: FormSchema = {
+          type: "object",
+          properties: { color: { type: "string", enum: ["red", "green"] } },
+        };
+        const closed = yield* runForm(choice, { planning: true });
+        assert.isEmpty(closed.requests);
+        assert.isFalse(closed.items.some((item) => item.type === "user_input_request"));
+        assert.equal(closed.response?.action, "cancel");
+        const open = yield* runForm(choice, {
+          planning: true,
+          meta: { "cognition.ai/allowOther": true },
+          answer: () => ({ color: "purple" }),
+        });
+        assert.deepStrictEqual(open.response, { action: "accept", content: { color: "purple" } });
+        assert.isTrue(
+          open.requests.some((event) => event.runtimeRequest.responseCapability.type === "live"),
+        );
 
         const schema: FormSchema = {
           type: "object",

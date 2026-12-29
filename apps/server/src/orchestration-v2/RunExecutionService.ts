@@ -1525,7 +1525,9 @@ export const layer: Layer.Layer<
         );
         const rootTerminalSeen = yield* Ref.make(false);
         const planner =
-          input.run.plannerProtection === undefined ? undefined : makePlannerTurn(input.run);
+          input.run.plannerProtection === undefined
+            ? undefined
+            : makePlannerTurn(input.run, input.appThread.plannerReview?.ref);
         let channel: PlannerChannel | undefined;
         const rootRunFinalized = yield* Ref.make(false);
         const providerThreadOwnerLost = yield* Ref.make(false);

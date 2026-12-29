@@ -33,6 +33,7 @@ import {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  type OrchestrationV2UserInputQuestion,
   PlannerReply,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
@@ -92,6 +93,14 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
+
+// Skill-only adapters use the default native mode even when the app thread is planning.
+export function needsPlannerQuestionFallback(
+  thread: OrchestrationV2AppThread,
+  questions: ReadonlyArray<OrchestrationV2UserInputQuestion>,
+) {
+  return thread.interactionMode === "plan" && questions.some((q) => q.allowCustomAnswer === false);
+}
 
 /** The policy's workspace variables as plain values, for a process's environment. */
 export function runtimePolicyEnvironment(
