@@ -320,6 +320,7 @@ it.effect.each(["queue", "auto"] as const)(
         update(4, "live", messageId, dispatchMode === "queue" ? "running" : "queued"),
       ).pipe(Stream.onStart(Deferred.await(ready)));
       const h = yield* makeHarness({ threadChanges });
+      const released: MessageId[] = [];
       const send = (messageId: MessageId) =>
         h.commands.startTurn.run(h.registry, {
           environmentId: ENVIRONMENT_ID,
@@ -329,17 +330,21 @@ it.effect.each(["queue", "auto"] as const)(
             runtimeMode: "full-access",
             interactionMode: "default",
             dispatchMode,
+            onSent: () => released.push(messageId),
           },
         });
       const first = yield* Effect.forkChild(send(messageId));
       const pending = yield* Queue.take(h.requests);
+      expect(released).toEqual([]);
       const second = yield* Effect.forkChild(send(MessageId.make("second")));
       yield* Deferred.succeed(ready, undefined);
       expect(yield* Fiber.join(first)).toEqual({ sequence: 4 });
+      expect(released).toEqual([messageId]);
       const next = yield* Queue.take(h.requests);
       expect(next.command).toMatchObject({ type: "message.dispatch", messageId: "second" });
       yield* Deferred.succeed(next.reply, { sequence: 5 });
       expect(yield* Fiber.join(second)).toEqual({ sequence: 5 });
+      expect(released).toEqual([messageId, MessageId.make("second")]);
       // The host may still have work to do after the commit that the thread showed.
       expect(h.cancelled).toEqual([]);
       yield* Deferred.succeed(pending.reply, { sequence: 4 });

@@ -257,7 +257,7 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
    * text until `onSent` and reports no failure before.
    */
   readonly waitForSession?: boolean;
-  /** Called when the message leaves. Until then only this client has its text. */
+  /** Release the saved draft only once the host confirms the message. */
   readonly onSent?: () => void;
 }
 
@@ -954,8 +954,9 @@ export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(fu
 // it when manualContinuationOfRunId is set.
 const MANUAL_CONTINUATION_FALLBACK_TEXT = "Continue where you left off.";
 
-export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
+const dispatchThreadTurn = Effect.fnUntraced(function* (
   input: StartThreadTurnInput,
+  onDispatch: (() => void) | undefined,
 ) {
   const bootstrap = input.bootstrap?.createThread;
   if (
@@ -966,12 +967,14 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   const planner =
     input.plannerProtection === undefined ? {} : { plannerProtection: input.plannerProtection };
   if (input.waitForSession) yield* awaitSession();
-  // An exit on another device can overtake a draft. Check before releasing it or uploading files.
-  const planningThread =
-    input.interactionMode === "plan" && !bootstrap
+  // Another device can switch modes before upload. Plain text can wait for the dispatch receipt.
+  const checkedThread =
+    !bootstrap &&
+    (input.interactionMode === "plan" ||
+      input.message.attachments.some((attachment) => "dataUrl" in attachment))
       ? (yield* getProjection(input.threadId, { fields: [] })).thread
       : undefined;
-  if (planningThread && planningThread.interactionMode !== "plan")
+  if (checkedThread && checkedThread.interactionMode !== input.interactionMode)
     return yield* new PlannerChangedError();
   const commandId = yield* allocateCommandId(input);
   const attachments = yield* persistAttachments(
@@ -985,13 +988,13 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const resend = input.resendAfterSocketLoss ?? true;
-  input.onSent?.();
+  onDispatch?.();
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
     const thread =
       bootstrap ??
-      planningThread ??
+      checkedThread ??
       (existingThread !== undefined && input.modelSelection !== undefined
         ? { ...existingThread, modelSelection: input.modelSelection }
         : (yield* getProjection(input.threadId, { fields: [] })).thread);
@@ -1110,6 +1113,15 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     },
     resend,
   );
+});
+
+export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
+  input: StartThreadTurnInput,
+  onDispatch?: () => void,
+) {
+  const result = yield* dispatchThreadTurn(input, onDispatch);
+  input.onSent?.();
+  return result;
 });
 
 export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThreadTurn")(function* (

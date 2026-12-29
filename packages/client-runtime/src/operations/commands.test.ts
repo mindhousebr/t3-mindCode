@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
   type OrchestrationV2Command,
   type OrchestrationV2GetThreadProjectionInput,
   type OrchestrationV2ThreadLaunchInput,
@@ -395,6 +396,51 @@ describe("V2 environment commands", () => {
         );
         expect(Exit.isFailure(stale)).toBe(true);
         expect(released).toBe(false);
+        const ordinary = {
+          ...input,
+          interactionMode: "default",
+          onSent: () => {
+            released = true;
+          },
+        } as const;
+        const image = {
+          type: "image",
+          name: "idea.png",
+          mimeType: "image/png",
+          sizeBytes: 1,
+          dataUrl: "data:image/png;base64,AA==",
+        } as const;
+        const withUpload = yield* Effect.exit(
+          startThreadTurn({
+            ...ordinary,
+            message: { ...input.message, attachments: [image] },
+          }).pipe(provide),
+        );
+        assert(Exit.isFailure(withUpload));
+        expect(Cause.squash(withUpload.cause)).toMatchObject({ _tag: "PlannerChangedError" });
+        expect(released).toBe(false);
+        // For a text-only send the other tab may enter planning just before the host commits.
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const refusal = new OrchestrationV2DispatchCommandError({
+          commandId: CommandId.make("ordinary"),
+          commandType: "message.dispatch",
+          message: "Review the planning warning before sending again.",
+        });
+        const entered = {
+          ...session.client,
+          [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () => Effect.fail(refusal),
+        } as WsRpcProtocolClient;
+        yield* SubscriptionRef.set(
+          supervisor.session,
+          Option.some({ ...session, client: entered }),
+        );
+        const rejected = yield* Effect.exit(
+          startThreadTurn({ ...ordinary, commandId: refusal.commandId }).pipe(provide),
+        );
+        assert(Exit.isFailure(rejected));
+        expect(Cause.squash(rejected.cause)).toBe(refusal);
+        expect(released).toBe(false);
+        yield* SubscriptionRef.set(supervisor.session, Option.some(session));
         const existingThread = { projectId: v2Projection.thread.projectId, title: "Idea" };
         yield* startThreadTurn({
           ...confirmed,

@@ -203,17 +203,16 @@ export function createThreadEnvironmentAtoms<R, E>(
     const sent = yield* Deferred.make<void>();
     // Detached: interrupting the request would cancel the host's work after the commit. Its own
     // timeout, or the environment closing, ends it.
-    const dispatch = yield* startThreadTurn({
-      ...input,
-      onSent: () => {
-        input.onSent?.();
-        Deferred.doneUnsafe(sent, Effect.void);
-      },
-    }).pipe(Effect.forkDetach);
-    return yield* Effect.raceFirst(
+    const { onSent, ...request } = input;
+    const dispatch = yield* startThreadTurn(request, () =>
+      Deferred.doneUnsafe(sent, Effect.void),
+    ).pipe(Effect.forkDetach);
+    const result = yield* Effect.raceFirst(
       Fiber.join(dispatch),
       Deferred.await(sent).pipe(Effect.andThen(accepted)),
     ).pipe(Effect.onInterrupt(() => Fiber.interrupt(dispatch)));
+    onSent?.();
+    return result;
   });
 
   const loadEarlierHistory = Effect.fn("ThreadCommands.loadEarlierHistory")(function* (
