@@ -1093,7 +1093,7 @@ const make = Effect.gen(function* () {
           tracker: served.tracker,
           host: served.host,
           scope: served.scope,
-          key: link.key,
+          key: issue.key,
           writable: served.writable,
           issue: toDetail(served, issue),
         };
@@ -1118,7 +1118,12 @@ const make = Effect.gen(function* () {
         const canonicalUrl = parseUrl(read.success.url);
         const canonical = canonicalUrl === null ? null : standalone.api.parseIssueUrl(canonicalUrl);
         if (canonical !== null && canonical.workspace === standalone.link.workspace) {
-          return { ...found.resolved, issue: toDetail(found.served, read.success) };
+          // A tracker may link by an id and key by another: its own key is the one links store.
+          return {
+            ...found.resolved,
+            key: read.success.key,
+            issue: toDetail(found.served, read.success),
+          };
         }
       }
       return yield* (

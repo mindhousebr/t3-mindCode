@@ -1,6 +1,6 @@
 # Conector do Kanban da Mind
 
-Estado: aguardando aprovação.
+Estado: aprovado em 29/12/2026.
 
 ## Objetivo
 

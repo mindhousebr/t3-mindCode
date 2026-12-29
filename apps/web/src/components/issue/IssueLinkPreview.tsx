@@ -1,4 +1,5 @@
 import type { PreviewCard as PreviewCardPrimitive } from "@base-ui/react/preview-card";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { IssueDetail, IssueRef } from "@t3tools/contracts/issue";
 import { T, Var } from "gt-react";
@@ -89,7 +90,7 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-1.5 text-2xs text-muted-foreground">
-        <span className="min-w-0 truncate">{detail.scope}</span>
+        <span className="min-w-0 truncate">{issueScopeLabel(detail)}</span>
         <span className="shrink-0">{detail.displayKey}</span>
         <span aria-hidden>·</span>
         <span className="inline-flex shrink-0 items-center gap-1">

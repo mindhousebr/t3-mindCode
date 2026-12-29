@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
@@ -77,7 +78,7 @@ export function IssueEditScreen() {
       <NavigationBar
         title={{
           text: isTitle ? m(msg("Edit title")) : m(msg("Edit description")),
-          subtitle: `${detail?.displayKey ?? params.issueKey} · ${params.scope}`,
+          subtitle: `${detail?.displayKey ?? params.issueKey} · ${issueScopeLabel(detail ?? params)}`,
         }}
       />
       <ScrollPage lazy gap={16} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>

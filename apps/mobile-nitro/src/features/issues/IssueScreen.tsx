@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { createIssueCommentPager } from "@t3tools/client-runtime/state/issues";
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -744,6 +745,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
   const detailResult = useAtomValue(detailAtom);
   const detail = AsyncResult.getOrElse(detailResult, () => null);
   const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
+  const scopeLabel = issueScopeLabel(detail ?? params);
   const access = useIssueAccess(params, detail);
   const [pager] = useState(() => createIssueCommentPager(detailAtom));
   const { comments, nextCursor, loadingOlder, canLoadOlder } = useAtomValue(pager.view);
@@ -1004,7 +1006,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           <NavigationBar
             title={{
               text: detail?.displayKey ?? params.issueKey,
-              subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
+              subtitle: connected ? scopeLabel : m(msg`${{ scope: scopeLabel }} · Offline`),
             }}
             {...(canUseInspector && detail !== null
               ? {

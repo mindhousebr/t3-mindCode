@@ -11,7 +11,7 @@ import {
   issueProjectChoices,
   type IssueProjectFilter,
 } from "@t3tools/client-runtime/issue-list";
-import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
+import { issueKeyIncludesScope, issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -117,7 +117,7 @@ function IssueRow(props: Rows["issue"]) {
       icon={status.icon}
       iconColor={status.tone === "muted" ? theme.iconMuted : toneColor(theme, status.tone)}
       author={entry.author}
-      scope={keyNamesScope ? entry.displayKey : entry.scope}
+      scope={keyNamesScope ? entry.displayKey : issueScopeLabel(entry)}
       {...(keyNamesScope ? {} : { number: entry.displayKey })}
       updatedAt={entry.updatedAt}
       title={entry.title}

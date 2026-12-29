@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadIssueKeyOf, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import { formatCount } from "@t3tools/shared/usageFormat";
@@ -155,7 +156,7 @@ function LinkedIssueRow({
               <PullRequestActorLabel actor={detail.author} tooltip={false} />
             ) : null}
             {trackerIcon}
-            <span className="truncate">{link.scope}</span>
+            <span className="truncate">{issueScopeLabel(detail ?? link)}</span>
           </>
         }
         updatedAt={detail?.updatedAt ?? link.linkedAt}

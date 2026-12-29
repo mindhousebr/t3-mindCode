@@ -1,4 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 
@@ -58,7 +59,7 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
     <PullRequestSheetContent
       busy={busy}
       title={isTitle ? gt`Edit title` : gt`Edit description`}
-      subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
+      subtitle={`${detail?.displayKey ?? params.issueKey} · ${issueScopeLabel(detail ?? params)}`}
       footer={
         <Button
           fullWidth

@@ -4,6 +4,7 @@ import {
   issueLabelsAfterPicks,
   matchingIssueLabels,
 } from "@t3tools/client-runtime/issue-selection";
+import { issueScopeLabel } from "@t3tools/client-runtime/issue-presentation";
 import { isSelected, toggleSelection } from "@t3tools/client-runtime/pull-request-selection";
 import { foldSearchText } from "@t3tools/shared/path";
 import { withTextDirectionMark } from "@t3tools/shared/textDirection";
@@ -53,7 +54,7 @@ export function IssueLabelsScreen() {
   return (
     <IssueCandidatesScreen
       title={m(msg("Labels"))}
-      subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
+      subtitle={`${detail?.displayKey ?? params.issueKey} · ${issueScopeLabel(detail ?? params)}`}
       noun="labels"
       query={query}
       onQueryChange={setQuery}
@@ -105,7 +106,7 @@ export function IssueAssigneesScreen() {
   return (
     <IssueCandidatesScreen
       title={m(msg("Assignees"))}
-      subtitle={`${detail?.displayKey ?? params.issueKey} · ${params.scope}`}
+      subtitle={`${detail?.displayKey ?? params.issueKey} · ${issueScopeLabel(detail ?? params)}`}
       noun="people"
       query={query}
       onQueryChange={setQuery}
