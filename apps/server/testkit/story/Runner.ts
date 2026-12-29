@@ -54,7 +54,10 @@ export interface StoryOptions extends Pick<
 > {
   readonly name?: string;
   readonly defaultModel?: ModelSelection;
-  readonly settings?: { readonly backgroundCompactionEnabled?: boolean };
+  readonly settings?: Pick<
+    NonNullable<ProviderReplayHarness.ProviderReplayLayerOptions["settings"]>,
+    "backgroundCompactionEnabled" | "sharedSkills"
+  >;
   /** Effect types the story makes fail on purpose; any other failed effect fails the story. */
   readonly expectedFailedEffects?: ReadonlyArray<string>;
 }

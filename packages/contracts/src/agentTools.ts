@@ -129,6 +129,26 @@ export type McpServers = typeof McpServers.Type;
 export const McpServerProjectOverrides = Schema.Record(McpServerName, McpServerProjectOverride);
 export type McpServerProjectOverrides = typeof McpServerProjectOverrides.Type;
 
+export const SharedSkillName = Schema.String.check(
+  Schema.isMaxLength(96),
+  Schema.isPattern(/^[a-z][a-z0-9_-]*(?::[a-z0-9_-]+)*$/),
+);
+export const SharedSkill = Schema.Struct({
+  instructions: TrimmedNonEmptyString.check(Schema.isMaxLength(32_768)),
+  always: Schema.Boolean,
+});
+export type SharedSkill = typeof SharedSkill.Type;
+export const SharedSkills = Schema.Record(SharedSkillName, SharedSkill).check(
+  Schema.makeFilter((skills) => {
+    const entries = Object.values(skills);
+    return (
+      (entries.length <= 48 &&
+        entries.reduce((sum, entry) => sum + entry.instructions.length, 0) <= 65_536) ||
+      "Shared skills exceed the environment limit of 48 skills or 65,536 characters."
+    );
+  }),
+);
+
 /**
  * Skills switched off on the environment, by the name agents invoke them
  * with. A name rather than a path: the same skill is reached through several

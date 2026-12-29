@@ -124,7 +124,13 @@ export function listAgentTools(input: {
   }
   return {
     mcpServers,
-    skills: [...skills.values()]
+    skills: [
+      ...skills.values(),
+      ...Object.keys(input.settings.sharedSkills).map((name) => ({
+        name: `mind:${name}`,
+        providers: input.providers.map((provider) => provider.instanceId),
+      })),
+    ]
       .map((skill): AgentToolsSkill => ({
         ...skill,
         settingsEnabled: !isSkillDisabled(project.disabledSkills, skill.name),

@@ -31,9 +31,28 @@ import {
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
+const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+
+it("keeps other shared skills when replacing or removing one through a settings patch", () => {
+  const review = { instructions: "Check changes", always: true };
+  const saved = applyServerSettingsPatch(
+    DEFAULT_SERVER_SETTINGS,
+    decodeServerSettingsPatch({
+      sharedSkills: { review, "plugin:plan": { instructions: "Draft steps", always: false } },
+    }),
+  );
+  const removed = applyServerSettingsPatch(
+    saved,
+    decodeServerSettingsPatch({
+      sharedSkills: { "plugin:plan": null },
+    }),
+  );
+  expect(removed.sharedSkills).toEqual({ review });
+  expect(decodeServerSettings(encodeServerSettings(removed)).sharedSkills).toEqual({ review });
+});
 
 describe("fallbackTextGenerationModelSelection", () => {
   it("uses Big Pickle when only OpenCode is enabled", () => {

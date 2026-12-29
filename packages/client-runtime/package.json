@@ -133,6 +133,7 @@
     "./operations/projects": "./src/operations/projects.ts",
     "./platform": "./src/platform/index.ts",
     "./providerSkills": "./src/providerSkills.ts",
+    "./sharedSkills": "./src/sharedSkills.ts",
     "./providerUpdateRequiredModels": "./src/providerUpdateRequiredModels.ts",
     "./providerSubProviders": "./src/providerSubProviders.ts",
     "./mobile-voice-media": "./src/mobileVoiceMedia.ts",

@@ -5,14 +5,16 @@ import {
   isProviderWorkspaceSnapshotCurrent,
   isProviderWorkspaceSnapshotPending,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
+  type ServerConfig,
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
 } from "@t3tools/contracts/server";
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import * as Atom from "effect/reactivity/Atom";
 
 import { deadlineStore } from "./clock.ts";
-import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
 import { type AtomCommand, runAtomCommand } from "./state/runtime.ts";
@@ -184,11 +186,29 @@ export function isSkillReloadCommand(prompt: string): boolean {
   return SKILL_RELOAD_COMMANDS.has(prompt.trim().toLowerCase());
 }
 
+// Keep the host's additions separate from the provider catalog, whose digest drives refreshes.
+type WithSharedSkills = ServerProvider & { readonly mindSkills?: ServerProvider["skills"] };
+
+export function withSharedSkills(config: ServerConfig): ServerConfig {
+  const mindSkills = Object.keys(config.settings.sharedSkills).flatMap((key) => {
+    const name = `mind:${key}`;
+    return isSkillDisabled(config.settings.disabledSkills, name)
+      ? []
+      : [{ name, path: `mind://${key}`, enabled: true, scope: "user", displayName: key }];
+  });
+  if (mindSkills.length === 0) return config;
+  return {
+    ...config,
+    providers: config.providers.map((provider) => ({ ...provider, mindSkills })),
+  };
+}
+
 export function resolveProviderSkillsForCwd(
-  provider: ServerProvider,
+  provider: WithSharedSkills,
   cwd: string | null | undefined,
 ): ServerProvider["skills"] {
-  return resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+  const native = resolveProviderWorkspaceSnapshot(provider, cwd)?.skills ?? provider.skills;
+  return provider.mindSkills ? [...provider.mindSkills, ...native] : native;
 }
 
 /** A skill a sent message can name. Only the name is known until the thread's folder is scanned. */
@@ -201,16 +221,16 @@ export type ProviderMentionSkill = Pick<ServerProviderSkill, "name"> &
  * these as commands: the folder's own skills and overrides are not known yet.
  */
 export function resolveProviderMentionSkillsForCwd(
-  provider: ServerProvider,
+  provider: WithSharedSkills,
   cwd: string | null | undefined,
   retained: ReadonlyArray<RetainedSkillMentions>,
 ): ReadonlyArray<ProviderMentionSkill> {
   const snapshot = resolveProviderWorkspaceSnapshot(provider, cwd);
-  if (snapshot !== undefined) return snapshot.skills;
-  if (provider.skills.length > 0) return provider.skills;
-  return (
-    retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills
-  );
+  if (snapshot !== undefined || provider.skills.length > 0)
+    return resolveProviderSkillsForCwd(provider, cwd);
+  const fallback =
+    retained.find((entry) => entry.instanceId === provider.instanceId)?.skills ?? provider.skills;
+  return provider.mindSkills ? [...provider.mindSkills, ...fallback] : fallback;
 }
 
 export function resolveProviderSlashCommandsForCwd(

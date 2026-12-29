@@ -81,6 +81,9 @@ import {
   McpServerProjectOverride,
   McpServerProjectOverrides,
   McpServers,
+  SharedSkill,
+  SharedSkillName,
+  SharedSkills,
 } from "./agentTools.ts";
 
 export const TimestampFormat = Schema.Literals(["locale", "12-hour", "24-hour"]);
@@ -1838,6 +1841,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Skill names hidden from every agent on this environment. */
   disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  sharedSkills: SharedSkills.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
 });
 export type ServerSettings = typeof ServerSettings.Type;
 
@@ -2569,6 +2573,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Struct({ projectId: ProjectId, name: McpServerName, server: McpServerProjectOverride }),
   ),
   disabledSkills: Schema.optionalKey(DisabledSkills),
+  sharedSkills: Schema.optionalKey(Schema.Record(SharedSkillName, Schema.NullOr(SharedSkill))),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
 
@@ -2629,6 +2634,7 @@ export function requiredScopesForServerSettingsPatch(
   }
   // A reference can name any secret the store holds; choosing where one goes is provider authority.
   if (containsSecretReference(patch)) changesProviders = true;
+  if (patch.sharedSkills !== undefined) changesProviders = true;
   // Removing a secret provider also clears the settings fields that read from it.
   if (Object.values(patch.secretProviders ?? {}).some((entry) => entry === null)) {
     changesSettings = true;

@@ -29,6 +29,7 @@ import { EnvironmentMatrix, MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { SettingsFilterBar } from "./EnvironmentPicker.tsx";
 import { startMcpServerEditor } from "./mcpServerEditor.ts";
 import { useTools, useToolsEnvironment } from "./tools.ts";
+import { SharedSkillsSection } from "./SharedSkillsSection.tsx";
 
 export const TOOLS_TITLE = msg("Tools");
 
@@ -55,6 +56,12 @@ export function ToolsScreen() {
     <View layout={{ flex: 1 }}>
       <SettingsFilterBar title={m(TOOLS_TITLE)} />
       <SettingsPage lazy>
+        {!projectSelected && online.length > 0 ? (
+          <SharedSkillsSection
+            key={JSON.stringify(online.map((host) => host.environmentId))}
+            ids={online.map((host) => host.environmentId)}
+          />
+        ) : null}
         {online.length === 0 ? (
           <Note key="none">
             {m(msg("Use the filter above to select a connected environment."))}

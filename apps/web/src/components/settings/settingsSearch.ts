@@ -1383,6 +1383,13 @@ const SETTINGS_ROWS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "shared-skills",
+    title: msg("Shared skills"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [msg("Load at session start"), msg("All connected environments")],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",

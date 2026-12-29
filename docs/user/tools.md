@@ -115,6 +115,21 @@ supported yet.
 
 ## Skills
 
+Open **Settings → Tools → Shared skills** with **All projects** selected. Choose **Add skill**,
+search by name and select a skill from an agent, or give it a name and paste the instructions.
+Review the text before saving. Mind Code copies the instructions from the skill, leaving out
+the YAML header. Scripts, hooks, referenced files and updates to the original stay with the provider.
+Keep secrets out of the text. Anyone who can read the environment settings can see it.
+
+By default the change applies to the selected environment. **All connected environments** applies
+this save or removal to the environments listed in the editor. Each keeps its own copy.
+For an offline or newly added environment, repeat the save once it connects.
+
+**Load at session start** adds the instructions to the first regular request in each agent
+session. Turn it off to use the skill on demand. For example, select `review` in the `$` menu
+or type `$mind:review`. After removing a skill, start a new session to leave behind instructions
+already sent to the agent.
+
 `"disabledSkills": ["grill-me"]` hides those skills from agents on the environment. Use each skill's
 exact name. Only Claude, Codex, OpenCode and GitHub Copilot apply it; other agents have no way to hide one skill, so they
 can still use it.

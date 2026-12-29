@@ -26,6 +26,9 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
+  sharedSkills: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ name: Schema.String, always: Schema.Boolean })),
+  ),
   environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
@@ -96,6 +99,10 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
     enableProviderUpdateChecks: ServerSettingsPatch.fields.enableProviderUpdateChecks,
     backgroundActivity: Schema.optionalKey(Schema.Struct({ profile: BackgroundActivityProfile })),
     sourceControlWritingStyle: ServerSettingsPatch.fields.sourceControlWritingStyle,
+    sharedSkills: ServerSettingsPatch.fields.sharedSkills.annotate({
+      description:
+        "Shared skill name to { instructions, always } or null to remove. Only on explicit request. Use $mind:name in a prompt. Always loads at session start.",
+    }),
   }),
   success: Schema.Struct(PreferenceFields),
 }).annotate(Tool.Destructive, true);

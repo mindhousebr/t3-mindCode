@@ -32,7 +32,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import * as Persistence from "../platform/persistence.ts";
-import { resolveProviderSkillSourceKind } from "../providerSkills.ts";
+import { resolveProviderSkillSourceKind, withSharedSkills } from "../providerSkills.ts";
 import { subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import { type RpcSession, ServerConfigSubscription } from "../rpc/session.ts";
 import { runCachePersistence } from "./cachePersistence.ts";
@@ -571,7 +571,7 @@ export function makeServerConfigValueResolver() {
   ): ServerConfig | null => {
     const config = resolveServerConfigValue(projection, initialConfig);
     if (config === null) return null;
-    const merged = withFetchedWorkspaceSnapshots(config, fetched);
+    const merged = withSharedSkills(withFetchedWorkspaceSnapshots(config, fetched));
     if (merged === config) return config;
     // Keep provider identities stable across config events; the projection already reuses the rest.
     previousProviders = reuseUnchanged(previousProviders, merged.providers);

@@ -51,6 +51,7 @@ import * as Struct from "effect/Struct";
 import * as EffectAcpErrors from "effect-acp/errors";
 
 import { reviewedContext } from "../mindBrain.ts";
+import { activeSharedSkills, sharedSkillContext } from "./SharedSkills.ts";
 import * as ServerConfig from "../config.ts";
 import {
   CLAUDE_PROVIDER,
@@ -520,6 +521,11 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    // A runtime can host several conversations. A replacement runtime needs its own first prompt.
+    const loadedSkills = new WeakMap<
+      ProviderAdapter.ProviderAdapterSessionRuntime,
+      Map<string, ReadonlyMap<string, string>>
+    >();
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -3319,7 +3325,21 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
+      const sharedSkills =
+        manualResume || slashCommand || goalCommand || isProviderCommand(providerMessage)
+          ? []
+          : yield* serverSettings.getSettings.pipe(
+              Effect.map((settings) =>
+                activeSharedSkills(
+                  settings,
+                  projection.thread.projectId,
+                  projection.thread.toolOverrides,
+                ),
+              ),
+              Effect.orElseSucceed(() => []),
+            );
       const carriesPendingContext =
+        sharedSkills.length > 0 ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         pendingAttachments(retryHandoff).length > 0 ||
@@ -3649,7 +3669,15 @@ export const layer: Layer.Layer<
             ),
             ...(pendingSideChatHandoff === undefined ? [] : [pendingSideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, turnContext]
+          const selected =
+            compact || sharedSkills.length === 0
+              ? undefined
+              : sharedSkillContext(
+                  sharedSkills,
+                  turnInput.message.text,
+                  loadedSkills.get(session)?.get(targetThread.id),
+                );
+          const context = [delivery.context, sideChatContext, turnContext, selected?.context ?? ""]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3770,6 +3798,12 @@ export const layer: Layer.Layer<
           yield* inlineDeliveryLock.withPermits(1)(
             Effect.gen(function* () {
               if (promptDroppedOnTerminal) return;
+              if (selected && !ranBareCommand) {
+                const threads =
+                  loadedSkills.get(session) ?? new Map<string, ReadonlyMap<string, string>>();
+                threads.set(targetThread.id, selected.automatic);
+                loadedSkills.set(session, threads);
+              }
               // After provider acceptance, failed delivery bookkeeping must not stop live ingestion.
               const nativeThreadId = targetThread.nativeThreadRef?.nativeId;
               yield* Effect.forEach(

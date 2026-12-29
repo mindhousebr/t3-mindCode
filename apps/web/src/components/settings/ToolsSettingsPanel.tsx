@@ -53,6 +53,7 @@ import { toastManager } from "../ui/toast";
 import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { SharedSkillsSection } from "./SharedSkillsSection";
 import {
   agentMcpServerList,
   ALL_AGENTS,
@@ -182,6 +183,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
 
   return (
     <SettingsPageContainer>
+      {!projectScoped && canManage && <SharedSkillsSection environmentId={environmentId} />}
       {canManage && settings && failures.length > 0 ? (
         <SettingsSection id="mcp-failures" title={gt`Needs attention`}>
           {failures.map((failure) => {

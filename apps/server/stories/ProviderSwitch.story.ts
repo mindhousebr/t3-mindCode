@@ -35,6 +35,45 @@ describe("Spec: Provider Switch & Context Handoff", () => {
   });
   const { codex, claude } = story.providers;
 
+  it.effect(
+    "sends shared startup skills once per provider conversation and manual skills on request",
+    () => {
+      const t = Thread.ref("shared-skills");
+      const shared = Story.make({
+        name: "shared-skills",
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, claude: { driver: "claudeAgent" } },
+        settings: {
+          sharedSkills: {
+            startup: { always: true, instructions: "Review the project rules." },
+            plan: { always: false, instructions: "Draft a plan." },
+          },
+        },
+      });
+      return shared(
+        Story.when(Thread.create(t)),
+        Story.when(Thread.send(t, "begin")),
+        Story.turnStarts(
+          t,
+          /Review the project rules\.\n\[\/mind:startup\]\n\nUser message:\nbegin$/,
+        ),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "continue")),
+        Story.turnStarts(t, "continue"),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "$mind:plan next")),
+        Story.turnStarts(t, /Draft a plan\.[\s\S]*User message:\n\$mind:plan next$/),
+        Story.emit(Provider.turnCompleted(t)),
+        Story.when(Thread.send(t, "switch", { modelSelection: claudeModel })),
+        Story.call(shared.providers.codex.unloadThread, { threadId: t }),
+        Story.succeed(shared.providers.codex.unloadThread),
+        Story.turnStarts(t, /Review the project rules\.[\s\S]*User message:\nswitch$/, {
+          provider: shared.providers.claude,
+        }),
+      );
+    },
+  );
+
   const daily = { freshContext: true, scheduledTaskId: ScheduledTaskId.make("task:daily") };
 
   const askToDelete = (t: ThreadId): ProviderEventBuilder => {

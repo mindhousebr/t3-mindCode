@@ -1317,6 +1317,7 @@ export function createServerEnvironmentAtoms<R, E>(
       const providers = get(providersValueAtom(environmentId));
       return {
         mcpServers: settings?.mcpServers ?? null,
+        sharedSkills: Object.keys(settings?.sharedSkills ?? {}),
         disabledSkills: settings?.disabledSkills ?? null,
         projectToolOverrides:
           settings === null

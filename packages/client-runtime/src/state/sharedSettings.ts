@@ -4,6 +4,49 @@ import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
 
+type ScopeEnvironment = {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly displayUrl: string | null;
+};
+
+export function settingsScopeEnvironmentAddress(environment: ScopeEnvironment) {
+  if (!environment.displayUrl) return environment.environmentId;
+  try {
+    return new URL(environment.displayUrl).host || environment.displayUrl;
+  } catch {
+    return environment.displayUrl;
+  }
+}
+
+export function settingsScopeEnvironmentLabels(
+  environment: ScopeEnvironment,
+  environments: readonly ScopeEnvironment[],
+) {
+  const duplicates = environments.filter(
+    (other) =>
+      other.environmentId !== environment.environmentId && other.label === environment.label,
+  );
+  const address = settingsScopeEnvironmentAddress(environment);
+  const secondary = duplicates.some((other) => other.displayUrl === environment.displayUrl)
+    ? environment.environmentId
+    : duplicates.some((other) => settingsScopeEnvironmentAddress(other) === address)
+      ? environment.displayUrl || environment.environmentId
+      : address;
+  return {
+    primary: environment.label,
+    secondary: duplicates.length ? secondary : "",
+  };
+}
+
+export function settingsScopeEnvironmentLabel(
+  environment: ScopeEnvironment,
+  environments: readonly ScopeEnvironment[],
+) {
+  const { primary, secondary } = settingsScopeEnvironmentLabels(environment, environments);
+  return secondary ? `${primary} · ${secondary}` : primary;
+}
+
 interface SettingsEnvironmentState {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: object | null;

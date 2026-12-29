@@ -40,6 +40,10 @@ export function preferences(settings: ServerSettings) {
   } = settings;
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
+    sharedSkills: Object.entries(settings.sharedSkills).map(([name, skill]) => ({
+      name,
+      always: skill.always,
+    })),
     environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,

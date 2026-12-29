@@ -6,6 +6,7 @@ import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { makeDefaultServerConfig } from "../testkit/FakeHost.ts";
 import {
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   dedupeSlashMenuItems,
@@ -17,7 +18,9 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
+  withSharedSkills,
 } from "./providerSkills.ts";
+import { sharedSkillDraft, sharedSkillTargets } from "./sharedSkills.ts";
 
 const provider = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -40,6 +43,49 @@ const provider = {
     },
   ],
 } satisfies ServerProvider;
+
+describe("shared skills", () => {
+  it("never sends local instructions elsewhere or broadens a disconnected selection", () => {
+    const local = { environmentId: EnvironmentId.make("local") };
+    const remote = { environmentId: EnvironmentId.make("remote") };
+    const draft = sharedSkillDraft(remote.environmentId);
+    expect(sharedSkillTargets([local, remote], draft)).toEqual([remote]);
+    expect(sharedSkillTargets([local, remote], { ...draft, everywhere: true })).toEqual([
+      local,
+      remote,
+    ]);
+    expect(sharedSkillTargets([local], { ...draft, everywhere: true })).toEqual([]);
+  });
+
+  it("keeps shared skills alongside the active workspace catalog without modifying the native lists", () => {
+    const config = makeDefaultServerConfig({
+      environmentId: EnvironmentId.make("local"),
+      label: "Local",
+      platform: { os: "darwin", arch: "arm64" },
+      serverVersion: "0.0.0-test",
+      capabilities: { repositoryIdentity: true },
+    });
+    const skill = { instructions: "Review the changes", always: false };
+    const [entry] = withSharedSkills({
+      ...config,
+      providers: [provider],
+      settings: {
+        ...config.settings,
+        disabledSkills: ["mind:hidden"],
+        sharedSkills: { review: skill, hidden: skill },
+      },
+    }).providers;
+    expect(entry!.skills).toBe(provider.skills);
+    expect(resolveProviderSkillsForCwd(entry!, null).map((item) => item.name)).toEqual([
+      "mind:review",
+      "global",
+    ]);
+    const cwd = "/workspace/project-a";
+    const menu = resolveProviderSkillsForCwd(entry!, cwd);
+    expect(menu.map((item) => item.name)).toEqual(["mind:review", "project"]);
+    expect(resolveProviderMentionSkillsForCwd(entry!, cwd, [])).toEqual(menu);
+  });
+});
 
 describe("providerSkillInstructions", () => {
   it.each([

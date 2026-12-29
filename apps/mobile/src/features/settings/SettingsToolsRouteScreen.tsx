@@ -27,6 +27,7 @@ import { type McpServerForm, McpServerSheet } from "./McpServerSheet";
 import { pushSettingsPage } from "./settings-navigation";
 import { useTools, useToolsEnvironment } from "./tools";
 import { UnreadToolsSection } from "./UnreadToolsSection";
+import { SharedSkillsSection } from "./SharedSkillsSection";
 
 /**
  * Settings → Tools: every MCP server once, with its state on each environment. A server's page
@@ -67,6 +68,12 @@ export function SettingsToolsRouteScreen() {
         ) : (
           <>
             <UnreadToolsSection environments={environments} />
+            {!projectSelected && (
+              <SharedSkillsSection
+                key={JSON.stringify(online.map((host) => host.environmentId))}
+                ids={online.map((host) => host.environmentId)}
+              />
+            )}
             <EnvironmentMatrix
               rows={rows}
               environments={online}
