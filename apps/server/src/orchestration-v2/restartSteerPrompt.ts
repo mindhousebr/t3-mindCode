@@ -80,6 +80,8 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
       if (
         message === undefined ||
         !canJoinPrompt(message) ||
+        queued.plannerProtection !== run.plannerProtection ||
+        thread.interactionMode !== (run.plannerProtection === undefined ? "default" : "plan") ||
         queued.freshContext === true ||
         queued.outputSchema !== undefined ||
         !modelSelectionsEqual(

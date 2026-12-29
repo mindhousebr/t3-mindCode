@@ -3640,7 +3640,6 @@ export const layer: Layer.Layer<
       };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
-          turnInput = { ...turnInput, runtimePolicy: resolvedRuntimePolicy };
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
           // Delivery is what first stores a retry handoff; every other one is already stored.
@@ -4096,7 +4095,7 @@ export const layer: Layer.Layer<
             : { senderThreadId: message.senderThreadId }),
         },
         modelSelection: run.modelSelection,
-        runtimePolicy: resolvedPolicy.success,
+        runtimePolicy: resolvedRuntimePolicy,
       });
       return launch.pipe(
         Effect.ensuring(

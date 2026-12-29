@@ -1453,7 +1453,7 @@ export const layer: Layer.Layer<
           runId: input.run.id,
           modelSelection: input.modelSelection,
           runtimeMode: input.runtimePolicy.runtimeMode,
-          interactionMode: input.runtimePolicy.interactionMode,
+          interactionMode: input.appThread.interactionMode,
           origin: rootTurnOrigin,
           ...(input.run.restartContinuationOfRunId === undefined
             ? {}

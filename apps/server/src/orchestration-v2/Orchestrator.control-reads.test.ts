@@ -26,6 +26,7 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PiProviderCapabilities } from "@t3tools/provider-pi/server/capabilities";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -122,6 +123,161 @@ const liveSessionAdapter: typeof adapter = {
     ),
 };
 const layerLiveSessionTest = makeTestLayer(undefined, liveSessionAdapter);
+
+it.effect.each(["default", "plan"] as const)(
+  "keeps new and queued messages out of a %s turn after switching modes on a skill-only adapter",
+  (interactionMode) => {
+    const modes: Array<string> = [];
+    const layer = makeTestLayer(undefined, {
+      ...liveSessionAdapter,
+      getCapabilities: () => Effect.succeed(PiProviderCapabilities),
+      openSession: (input) =>
+        liveSessionAdapter.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            providerSession: { ...session.providerSession, capabilities: PiProviderCapabilities },
+            ensureThread: (thread) =>
+              Effect.succeed({
+                ...thread.existingProviderThread!,
+                nativeThreadRef: {
+                  driver: adapter.driver,
+                  nativeId: "skill",
+                  strength: "strong" as const,
+                },
+              }),
+            startTurn: (turn) =>
+              Effect.sync(() => {
+                modes.push(
+                  input.runtimePolicy.interactionMode,
+                  turn.appThread.interactionMode,
+                  turn.runtimePolicy.interactionMode,
+                );
+              }),
+          })),
+        ),
+    });
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:planner-steer");
+      const now = yield* DateTime.now;
+      const runtimeMode = "full-access";
+      const next = interactionMode === "plan" ? "default" : "plan";
+      const shown = (mode: "default" | "plan") =>
+        mode === "plan" ? { plannerProtection: "advisory" as const } : {};
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("planner-steer-create"),
+        threadId,
+        projectId: ProjectId.make("project:planner-steer"),
+        title: "Steer",
+        modelSelection,
+        runtimeMode,
+        interactionMode,
+        ...shown(interactionMode),
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        initialMessage: { messageId: MessageId.make("first"), text: "First", attachments: [] },
+      });
+      yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+      assert.deepEqual(modes, ["default", interactionMode, "default"]);
+      const projection = yield* projections.getThreadProjection(threadId);
+      assert.equal(projection.attempts[0]?.startedModes?.interactionMode, interactionMode);
+      const run = projection.runs[0]!;
+      const attempt = projection.attempts[0]!;
+      const providerThread = projection.providerThreads[0]!;
+      const providerTurnId = ProviderTurnId.make("turn:planner-steer");
+      yield* projections.apply({
+        threadId,
+        occurredAt: now,
+        runId: run.id,
+        id: EventId.make("planner-steer-turn"),
+        type: "provider-turn.updated",
+        payload: {
+          id: providerTurnId,
+          providerThreadId: providerThread.id,
+          nodeId: run.rootNodeId!,
+          runAttemptId: attempt.id,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+      const change = (mode: "default" | "plan") =>
+        orchestrator.dispatch({
+          type: "thread.interaction-mode.set",
+          commandId: CommandId.make(`change-${mode}`),
+          threadId,
+          interactionMode: mode,
+          ...shown(mode),
+        });
+      yield* change(next);
+      const message = {
+        type: "message.dispatch",
+        threadId,
+        text: "Other mode",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        ...shown(next),
+      } as const;
+      const steer = yield* orchestrator
+        .dispatch({
+          ...message,
+          commandId: CommandId.make("steer"),
+          messageId: MessageId.make("steer"),
+          dispatchMode: { type: "steer_active", targetRunId: run.id },
+        })
+        .pipe(Effect.result);
+      yield* orchestrator.dispatch({
+        ...message,
+        commandId: CommandId.make("queue"),
+        messageId: MessageId.make("queue"),
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const queued = (yield* projections.getThreadProjection(threadId)).runs.at(-1)!;
+      const promote = (id: string) =>
+        orchestrator
+          .dispatch({
+            type: "queued-message.promote-to-steer",
+            threadId,
+            commandId: CommandId.make(id),
+            queuedRunId: queued.id,
+            targetRunId: run.id,
+          })
+          .pipe(Effect.result);
+      const firstPromotion = yield* promote("different-turn");
+      assert.isTrue(Result.isFailure(steer));
+      assert.isTrue(Result.isFailure(firstPromotion));
+      yield* change(interactionMode);
+      assert.isTrue(Result.isFailure(yield* promote("different-message")));
+      const final = yield* projections.getThreadProjection(threadId);
+      assert.equal(final.runs.at(-1)?.status, "queued");
+      assert.deepEqual(
+        final.messages.map((item) => item.text),
+        ["First", "Other mode"],
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        threadId,
+        text: "Same mode",
+        attachments: [],
+        commandId: CommandId.make("same-mode"),
+        messageId: MessageId.make("same-mode"),
+        createdBy: "user",
+        creationSource: "web",
+        ...shown(interactionMode),
+        dispatchMode: { type: "steer_active", targetRunId: run.id },
+      });
+      const afterSteer = yield* projections.getThreadProjection(threadId);
+      assert.equal(afterSteer.messages.find((item) => item.id === "same-mode")?.runId, run.id);
+    }).pipe(Effect.provide(layer));
+  },
+);
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>

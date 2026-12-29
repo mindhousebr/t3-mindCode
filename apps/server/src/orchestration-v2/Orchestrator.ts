@@ -7747,6 +7747,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: "default" as const,
     };
 
+  // A steer inherits the running turn's instructions and sandbox. While it is starting,
+  // the accepted run records its planning intent before the attempt has startedModes.
+  const ensureSteerMode = (
+    command: Pick<OrchestrationV2Command, "commandId" | "type">,
+    projection: Pick<OrchestrationV2ThreadProjection, "attempts" | "thread">,
+    target: OrchestrationV2Run,
+    requestedProtection: OrchestrationV2Run["plannerProtection"],
+  ) => {
+    const requestedMode = requestedProtection === undefined ? "default" : "plan";
+    const started = projection.attempts.find(
+      (attempt) => attempt.id === target.activeAttemptId,
+    )?.startedModes;
+    return projection.thread.interactionMode === requestedMode &&
+      target.plannerProtection === requestedProtection &&
+      (started === undefined || started.interactionMode === requestedMode)
+      ? Effect.void
+      : Effect.fail(
+          new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "Planning mode or protection changed. Wait for the current turn to finish before sending.",
+          }),
+        );
+  };
+
   // A parked steer is delivered later by the server, without the caller's limit, into a turn
   // whose modes are not recorded yet. Only a caller allowed any turn may park or rewrite one.
   const limitForbidsParkedSteer = Effect.gen(function* () {
@@ -10141,10 +10167,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
 
     let steerWhenReadyRunId: RunId | undefined;
-    if (dispatchMode.type === "steer_active") {
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
+      if (target !== undefined && isLiveRun(target)) {
+        yield* ensureSteerMode(command, projection, target, plannerGrant.plannerProtection);
+      }
       if (
+        dispatchMode.type === "steer_active" &&
         (target?.status === "preparing" ||
           target?.status === "starting" ||
           (target?.status === "running" &&
@@ -15033,6 +15063,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     const target = projection.runs.find((run) => run.id === command.targetRunId);
+    if (target !== undefined && isLiveRun(target)) {
+      yield* ensureSteerMode(command, projection, target, queuedRun.plannerProtection);
+    }
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
