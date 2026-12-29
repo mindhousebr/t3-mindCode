@@ -1055,7 +1055,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Post here, else new thread per run. Unset: true in own project; updates keep it.",
+        "Post here, else new thread per run. Defaults to true only for the same project and interaction mode. Updates keep the binding.",
     }),
   ),
   freshSession: Schema.optional(
