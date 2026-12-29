@@ -18,6 +18,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  PlannerReply,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -282,6 +283,7 @@ export const ProviderEvents = {
   turnCompleted: (
     threadId: ThreadId,
     options: {
+      readonly plannerReply?: PlannerReply;
       readonly retainRequests?: ReadonlyArray<string>;
       readonly childTurnsContinue?: true;
     } = {},
@@ -302,6 +304,7 @@ export const ProviderEvents = {
               runOrdinal: turn.runOrdinal,
               status: "completed",
               failure: null,
+              ...(options.plannerReply === undefined ? {} : { plannerReply: options.plannerReply }),
               threadDisposition: "reusable",
               ...(options.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
               ...retained(options.retainRequests),
@@ -518,7 +521,8 @@ export const ProviderEvents = {
         ingested: (event) =>
           event.type === "plan.updated" &&
           event.threadId === turn.threadId &&
-          event.payload.id === planId,
+          event.payload.runId === turn.runId &&
+          event.payload.kind === input.kind,
       });
     }),
 
@@ -1060,8 +1064,10 @@ export const ProviderEvents = {
         return {
           events: [{ type: "turn_item.updated", driver: turn.driver, turnItem }],
           ingested: (event) =>
-            turnItemIs(turn, itemId)(event) &&
             event.type === "turn-item.updated" &&
+            (item.type === "proposed_plan"
+              ? event.payload.type === item.type && event.payload.runId === turn.runId
+              : turnItemIs(turn, itemId)(event)) &&
             event.payload.status === item.status,
         };
       }),

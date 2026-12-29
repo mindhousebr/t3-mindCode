@@ -782,6 +782,7 @@ export function applyOrchestrationV2ThreadTextDelta(
       const existing = projection.plans[planIndex]!;
       if (
         existing.kind !== "proposed_plan" ||
+        existing.revision !== undefined ||
         (existing.status !== "draft" && existing.status !== "active") ||
         existing.markdown.length !== delta.offset
       ) {

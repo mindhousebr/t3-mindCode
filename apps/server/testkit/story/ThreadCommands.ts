@@ -110,6 +110,7 @@ const delegatedTask = (
   );
 
 interface SendOptions {
+  readonly plannerProtection?: OrchestrationV2Run["plannerProtection"];
   readonly attachments?: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly createdBy?: "user" | "agent";
@@ -140,6 +141,9 @@ const dispatchMessage = (
   threadId,
   messageId: ctx.nextMessageId(prefix),
   text,
+  ...(options.plannerProtection === undefined
+    ? {}
+    : { plannerProtection: options.plannerProtection }),
   attachments: [...(options.attachments ?? [])],
   ...(options.modelSelection === undefined ? {} : { modelSelection: options.modelSelection }),
   ...(options.senderThreadId === undefined ? {} : { senderThreadId: options.senderThreadId }),
@@ -654,6 +658,22 @@ export const Thread = {
         commandId: ctx.nextCommandId("set-model"),
         threadId: tid,
         modelSelection,
+      }),
+  }),
+
+  setInteractionMode: (
+    threadId: ThreadId,
+    interactionMode: ProviderInteractionMode,
+  ): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `setInteractionMode (${interactionMode})`,
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.interaction-mode.set",
+        commandId: ctx.nextCommandId("set-interaction-mode"),
+        threadId: tid,
+        interactionMode,
       }),
   }),
 

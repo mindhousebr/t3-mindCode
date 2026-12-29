@@ -55,6 +55,7 @@ import { makeTurnUsageCheckpoints } from "./turnUsageCheckpoints.ts";
 import { shouldPrepareBackgroundCompaction } from "./BackgroundCompaction.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
+import { makePlannerTurn, type PlannerResult } from "./PlannerReview.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
@@ -912,6 +913,7 @@ export const layer: Layer.Layer<
         readonly handoffTool?: WorktreeHandoffTool;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly terminal: ProviderTerminalEvent;
+        readonly plannerResult?: PlannerResult | undefined;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
@@ -1080,6 +1082,7 @@ export const layer: Layer.Layer<
         );
         // Every settled run, failed or stopped included, captures a rollback point for the next message; enqueue before later starts on this effect lane.
         const finalization = {
+          plannerResult: input.plannerResult,
           // Stored usage is never older than this run's snapshot, and a report that arrived
           // after the turn settled may only be in the store.
           keepStoredContextUsage: true,
@@ -1264,6 +1267,7 @@ export const layer: Layer.Layer<
                 }
               : {}),
             events: finalization.events,
+            plannerResult: input.plannerResult,
             effects: finalization.effects,
             // A failed attempt can leave a steer waiting forever ahead of its checkpoint.
             ...(persistedStatus === "failed"
@@ -1515,6 +1519,8 @@ export const layer: Layer.Layer<
           }),
         );
         const rootTerminalSeen = yield* Ref.make(false);
+        const planner =
+          input.run.plannerProtection === undefined ? undefined : makePlannerTurn(input.run);
         const rootRunFinalized = yield* Ref.make(false);
         const providerThreadOwnerLost = yield* Ref.make(false);
         const pendingBackgroundProviderTurns = new Set<ProviderTurnId>();
@@ -1641,6 +1647,13 @@ export const layer: Layer.Layer<
                 ...(abandonedProviderTurn === undefined ? {} : { abandonedProviderTurn }),
                 ...(restoredHandoffs === undefined ? {} : { restoredHandoffs }),
                 terminal: settledTerminal,
+                plannerResult:
+                  terminal.status === "completed" &&
+                  !terminal.retainedRuntimeRequestIds?.length &&
+                  !terminal.promptDropped &&
+                  !terminal.permissionDenied
+                    ? planner?.finish(terminal.providerTurnId, terminal.plannerReply)
+                    : undefined,
                 completedAt,
                 failureItemPersisted: settledTerminal.status === "failed",
                 refreshAfterTurn,
@@ -2172,6 +2185,18 @@ export const layer: Layer.Layer<
           deliveredEvent: ProviderAdapter.ProviderAdapterEvent,
         ) {
           const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
+          if (
+            planner &&
+            ((deliveredEvent.type === "plan.updated" &&
+              deliveredEvent.plan.kind === "proposed_plan") ||
+              (deliveredEvent.type === "turn_item.updated" &&
+                deliveredEvent.turnItem.type === "proposed_plan"))
+          ) {
+            if (rootTerminalAlreadySeen) return 0;
+            const scoped = planner.observe(deliveredEvent);
+            if (!scoped) return 0;
+            deliveredEvent = scoped;
+          }
           const isRootProviderThreadUpdate =
             event.type === "provider_thread.updated" &&
             event.providerThread.id === input.providerThread.id;

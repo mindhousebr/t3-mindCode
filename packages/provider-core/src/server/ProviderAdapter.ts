@@ -33,6 +33,7 @@ import {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  PlannerReply,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -293,6 +294,7 @@ export const ProviderAdapterEvent = Schema.Union([
     providerTurnId: ProviderTurnId,
     runOrdinal: PositiveInt,
     status: Schema.Literals(["completed", "interrupted", "cancelled"]),
+    plannerReply: Schema.optionalKey(PlannerReply),
     failure: Schema.Null,
     reason: Schema.optional(Schema.String),
     /** An answer-only interrupt leaves background agents reporting to this run. */

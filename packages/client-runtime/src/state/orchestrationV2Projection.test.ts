@@ -1201,6 +1201,20 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
       markdown: "# Plan\n1. Ship",
       updatedAt: laterStill,
     });
+    expect(
+      applyOrchestrationV2ThreadTextDelta(
+        { ...baseProjection, plans: [{ ...streamingPlan, status: "active", revision: 1 }] },
+        {
+          kind: "text-delta",
+          sequence: 14,
+          target: "plan",
+          id: planId,
+          offset: 6,
+          chunk: "late",
+          occurredAt: laterStill,
+        },
+      ),
+    ).toBeNull();
   });
 
   it("returns null without mutating when base record, offset, type, or link mismatches", () => {

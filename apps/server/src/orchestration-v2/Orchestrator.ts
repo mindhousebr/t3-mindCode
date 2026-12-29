@@ -5348,6 +5348,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       modelSelection: command.modelSelection,
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
+      ...(command.interactionMode === "plan"
+        ? { plannerReview: { phase: "discovering" as const } }
+        : {}),
       ...(command.interactionMode === "plan" && command.plannerProtection === "advisory"
         ? { plannerProtection: command.plannerProtection }
         : {}),
@@ -7158,10 +7161,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.runtime-mode.set":
           return { ...thread, runtimeMode: command.runtimeMode, updatedAt: now };
         case "thread.interaction-mode.set": {
-          const { plannerProtection: _previousProtection, ...base } = thread;
+          const { plannerProtection: _previousProtection, plannerReview, ...base } = thread;
           return {
             ...base,
             interactionMode: command.interactionMode,
+            ...(command.interactionMode === "plan"
+              ? { plannerReview: plannerReview ?? { phase: "discovering" as const } }
+              : {}),
             ...(command.interactionMode === "plan" && command.plannerProtection === "advisory"
               ? { plannerProtection: command.plannerProtection }
               : {}),
@@ -7285,6 +7291,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: updatedThread,
     });
+    if (
+      command.type === "thread.interaction-mode.set" &&
+      command.interactionMode !== "plan" &&
+      thread.plannerReview?.ref
+    ) {
+      const plan = yield* projectionStore
+        .getPlan(thread.id, thread.plannerReview.ref.planId)
+        .pipe(mapDispatchError(command));
+      if (plan?.kind === "proposed_plan" && plan.status === "active") {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "plan.updated",
+          threadId: thread.id,
+          nodeId: plan.nodeId,
+          ...(plan.runId === null ? {} : { runId: plan.runId }),
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: now,
+          payload: { ...plan, status: "superseded" },
+        });
+      }
+    }
     if (command.type === "thread.pull-request.watch" && command.watching) {
       yield* resumeQueuedPullRequestWakes(command, thread, updatedThread, now, events);
     }
@@ -11847,6 +11876,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     const run: OrchestrationV2Run = {
       id: runId,
+      ...plannerGrant,
       threadId: command.threadId,
       ordinal,
       providerInstanceId: modelSelection.instanceId,

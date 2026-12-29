@@ -660,7 +660,7 @@ export function isNonShellThreadEvent(event: OrchestrationV2StoredEvent["event"]
     case "provider-turn.updated":
       return true;
     case "plan.updated":
-      return event.payload.kind !== "proposed_plan";
+      return event.payload.kind !== "proposed_plan" || event.payload.status === "draft";
     default:
       return false;
   }

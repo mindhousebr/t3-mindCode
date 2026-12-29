@@ -2,6 +2,7 @@ import * as NodeUtil from "node:util";
 
 import {
   CommandId,
+  EventId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -13,6 +14,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2Run,
+  isQueuedProviderThreadPlaceholder,
   OrchestrationV2ProviderThread,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -24,6 +26,7 @@ import {
 import { ProviderUserInputAnswers } from "@t3tools/contracts/providerPolicy";
 import { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
+import { nextPlannerReview, proposalEvents, type PlannerResult } from "./PlannerReview.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -145,6 +148,7 @@ export interface EventSinkV2Shape {
     readonly replaceProviderSessionSequences?: ReadonlyArray<number>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
+    readonly plannerResult?: PlannerResult | undefined;
     /**
      * Rebuilds each run.updated from the stored row with only its delegatedCompletion replaced.
      * The batch must not also change that run's lifecycle.
@@ -163,6 +167,7 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly plannerResult?: PlannerResult | undefined;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
@@ -733,11 +738,116 @@ const layerBase: Layer.Layer<
       return rows.length > 0;
     });
 
-    const normalizeEvents = (
+    // Stop, recovery and normal provider completion all settle runs here. Read the
+    // review under the writer lock so a late terminal cannot approve a newer send.
+    const withPlannerReview = Effect.fnUntraced(function* (
+      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+      result?: PlannerResult,
+    ) {
+      const extra: Array<OrchestrationV2DomainEvent> = [];
+      for (const event of events) {
+        const run =
+          event.type === "run.created" || event.type === "run.updated" ? event.payload : undefined;
+        const question =
+          event.type === "runtime-request.updated" &&
+          event.payload.kind === "user_input" &&
+          event.payload.status === "pending";
+        if (
+          !question &&
+          !(run?.plannerProtection && (event.type === "run.created" || run.completedAt !== null))
+        ) {
+          continue;
+        }
+        const runId = run?.id ?? event.runId;
+        if (!runId) continue;
+        const { threadId, occurredAt } = event;
+        const pending = [...events, ...extra].findLast(
+          (e) => e.threadId === threadId && "lineage" in e.payload,
+        );
+        const thread =
+          pending && "lineage" in pending.payload
+            ? pending.payload
+            : yield* projectionStore.findThread(threadId);
+        if (thread?.interactionMode !== "plan") continue;
+        const review = thread.plannerReview ?? { phase: "discovering" as const };
+        if (event.type !== "run.created" && review.runId !== runId) continue;
+        const common = {
+          threadId,
+          runId,
+          occurredAt,
+          providerInstanceId: thread.providerInstanceId,
+        };
+        const reply =
+          run?.status === "completed" && result?.runId === runId ? result.reply : undefined;
+        let next = review;
+        if (event.type === "run.created") {
+          next = nextPlannerReview(review, { kind: "sent", runId });
+        } else if (review.phase === "ready") {
+          if (run?.status !== "rolled_back") continue;
+          next = { phase: "discovering" };
+        } else if (reply?.kind === "proposal" && result && run?.rootNodeId) {
+          const revision =
+            (review.ref?.revision ??
+              (yield* sql<{ revision: number }>`
+            SELECT COALESCE(MAX(json_extract(payload_json, '$.revision')), 0) AS revision
+            FROM orchestration_v2_projection_plans WHERE thread_id = ${threadId} AND kind = 'proposed_plan'
+          `)[0]!.revision) + 1;
+          const previous =
+            review.ref && (yield* projectionStore.getPlan(threadId, review.ref.planId));
+          const proposal = proposalEvents({
+            event,
+            run,
+            nodeId: run.rootNodeId,
+            markdown: reply.markdown,
+            result,
+            previous,
+            revision,
+          });
+          extra.push(...proposal.events);
+          next = nextPlannerReview(review, { kind: "proposal", runId, ref: proposal.ref });
+        } else {
+          next = nextPlannerReview(
+            review,
+            reply?.kind === "unchanged"
+              ? { ...reply, runId }
+              : {
+                  kind: question || reply?.kind === "question" ? "question" : "interrupted",
+                  runId,
+                },
+          );
+        }
+        if (!NodeUtil.isDeepStrictEqual(next, review)) {
+          const provider = events.findLast(
+            (e) =>
+              e.type === "provider-thread.updated" &&
+              e.payload.appThreadId === threadId &&
+              !isQueuedProviderThreadPlaceholder(e.payload),
+          );
+          extra.push({
+            ...common,
+            id: EventId.make(`${event.id}:planner:review`),
+            type: "thread.metadata-updated",
+            payload: {
+              ...thread,
+              plannerReview: next,
+              ...(provider?.type === "provider-thread.updated"
+                ? { activeProviderThreadId: provider.payload.id }
+                : {}),
+              updatedAt: event.cleanup ? thread.updatedAt : occurredAt,
+            },
+            ...(event.cleanup ? { cleanup: true as const } : {}),
+          });
+        }
+      }
+      return extra.length ? [...events, ...extra] : events;
+    });
+
+    const normalizeEvents = Effect.fnUntraced(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
       keepStoredContextUsage = false,
-    ) => {
+      plannerResult?: PlannerResult,
+    ) {
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -745,8 +855,8 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
-        events,
+      return yield* Effect.forEach(
+        yield* withPlannerReview(events, plannerResult),
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
             const event = yield* keepNewerContextUsage(
@@ -763,7 +873,7 @@ const layerBase: Layer.Layer<
           }),
         { concurrency: 1 },
       );
-    };
+    });
 
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
@@ -1007,6 +1117,7 @@ const layerBase: Layer.Layer<
               : events,
             input.moveTurnItemToEnd,
             input.keepStoredContextUsage,
+            input.plannerResult,
           );
           const committed = yield* eventStore.append({
             ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -1142,6 +1253,7 @@ const layerBase: Layer.Layer<
                 : events,
               undefined,
               input.keepStoredContextUsage,
+              input.plannerResult,
             );
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

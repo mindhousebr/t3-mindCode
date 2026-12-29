@@ -696,7 +696,12 @@ export const layer: Layer.Layer<
         function* (input, compareAtCommit = false) {
           switch (input.event.type) {
             case "app_thread.created": {
-              const offered = input.event.appThread;
+              // Native child metadata can be copied from its parent. Reviews belong to the root run.
+              const {
+                plannerReview: _review,
+                plannerProtection: _protection,
+                ...offered
+              } = input.event.appThread;
               const existing = yield* projections.findThread(offered.id);
               if (
                 existing !== null &&
