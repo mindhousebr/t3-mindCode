@@ -1,7 +1,9 @@
 name: Mind Code Update
-run-name: Mind Code ${{ inputs.version }} Windows x64 · ${{ inputs.publish && 'Publish' || 'Build only' }}
+run-name: Mind Code Windows x64 · ${{ github.event_name == 'push' && 'Publish prod' || inputs.version }} · ${{ github.ref_name }}
 
 on:
+  push:
+    branches: [prod]
   workflow_dispatch:
     inputs:
       version:
@@ -19,15 +21,15 @@ permissions:
 concurrency:
   group: mind-code-windows-update
   cancel-in-progress: false
-
-env:
-  VERSION: ${{ inputs.version }}
+  queue: max
 
 jobs:
   build:
-    if: github.repository == 'witsdigital/mindCode' && github.ref == 'refs/heads/main'
+    if: github.repository == 'witsdigital/mindCode' && (github.ref == 'refs/heads/prod' || github.ref == 'refs/heads/main')
     runs-on: windows-2025
     timeout-minutes: 60
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       # The vendored .repos tree contains gitlinks without submodule URLs.
       - name: Check out the selected commit
@@ -40,7 +42,22 @@ jobs:
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git checkout --detach FETCH_HEAD
-          node -e "require('./.github/scripts/mind-code-release.cjs').updateFiles(process.env.VERSION)"
+
+      - name: Resolve the release version inside the publication queue
+        id: version
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+        with:
+          script: |
+            const { nextVersion, updateFiles } = require('./.github/scripts/mind-code-release.cjs');
+            const version = context.eventName === 'push'
+              ? await nextVersion(github, context.repo, require('./apps/desktop/package.json').version)
+              : process.env.REQUESTED_VERSION;
+            updateFiles(version);
+            core.setOutput('version', version);
+            core.exportVariable('VERSION', version);
+            core.notice('Packaging Mind Code ' + version + ' for ' + context.sha);
 
       - uses: ./.github/actions/setup-ci-deps
         with:
@@ -84,12 +101,12 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           path: |
-            release/Mind-Code-${{ inputs.version }}-x64.exe
-            release/Mind-Code-${{ inputs.version }}-x64.exe.blockmap
+            release/Mind-Code-${{ steps.version.outputs.version }}-x64.exe
+            release/Mind-Code-${{ steps.version.outputs.version }}-x64.exe.blockmap
             release/latest.yml
 
   publish:
-    if: inputs.publish
+    if: github.event_name == 'push' || inputs.publish
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -109,6 +126,7 @@ jobs:
         uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         with:
           script: |
             const { publishUpdate } = require('./.github/scripts/mind-code-release.cjs');

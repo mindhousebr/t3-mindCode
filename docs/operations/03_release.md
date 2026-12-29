@@ -2,11 +2,15 @@
 
 ## Mind Code on Windows x64
 
-Use [Mind Code Update](https://github.com/witsdigital/mindCode/actions/workflows/mind-code-update.yml) in GitHub Actions. A push to `main` only updates the source code. The upstream release workflow only runs in `pingdotgg/t3code`.
+Every push to `prod` queues [Mind Code Update](https://github.com/witsdigital/mindCode/actions/workflows/mind-code-update.yml) in GitHub Actions. The workflow builds the pushed commit for Windows x64 and publishes a stable GitHub release. The patch number advances from the higher of the desktop manifest and the latest published release. The workflow writes no version commits back to either branch.
+
+To release the current `main`, check the changes since `prod` and fast-forward the remote branch with `git push origin main:prod`. A push to `main` alone keeps the installer unchanged. The upstream release workflow only runs in `pingdotgg/t3code`.
+
+### Manual builds and version overrides
 
 1. Choose **Run workflow** on `main` and enter a stable version such as `0.1.20`, higher than any version already distributed. Leave **Publish** unchecked to produce a downloadable Windows artifact for testing.
 2. Extract the artifact and test the installer. An installation built without an update source needs to run the new installer once. Use a lower version with the Mind Code feed to test the next in-app update.
-3. To distribute, run the workflow with **Publish** selected. Check the commit on `main` before starting. This run rebuilds and checks the Windows package, the SHA-512 in `latest.yml` and the differential update map. It uploads all three files to a draft before marking the release as latest. A published tag cannot be reused.
+3. For a manual release, select **Publish** and check the commit on the selected branch. Both publication paths check the Windows package, the SHA-512 in `latest.yml` and the differential update map. They upload all three files to a draft before marking the release as latest. A published tag cannot be reused.
 
 Without [Azure Trusted Signing](#azure-trusted-signing-windows) credentials the installer is unsigned. Partial credentials fail the build. This workflow ships the desktop and bundled server for Windows x64. It does not publish standalone CLI archives, the WSL runtime, mobile apps or other desktop platforms.
 

@@ -4,7 +4,12 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const { publishRelease } = require("./publish-release.cjs");
-const { updateFiles, verifyUpdate, publishUpdate } = require("./mind-code-release.cjs");
+const {
+  nextVersion,
+  updateFiles,
+  verifyUpdate,
+  publishUpdate,
+} = require("./mind-code-release.cjs");
 
 const FILES = ["app.dmg", "nightly.yml", "SHA256SUMS"];
 const tag = "v1.0.1-nightly.20260905.123";
@@ -255,6 +260,19 @@ test("a listed file that was not built stops the release before it is created", 
   const { error, releases } = await publish(t, { patterns: [...FILES, "*.exe"] });
   assert.match(error.message, /\*\.exe' does not match any files/);
   assert.deepEqual(releases, []);
+});
+
+test("prod increments the higher of the last published version and the local build", async () => {
+  const choose = (getLatestRelease) =>
+    nextVersion({ rest: { repos: { getLatestRelease } } }, {}, "0.1.19");
+  const failure = (status) => async () => {
+    throw Object.assign(new Error("GitHub unavailable"), { status });
+  };
+  assert.equal(await choose(failure(404)), "0.1.20");
+  await assert.rejects(choose(failure(503)), /GitHub unavailable/);
+  assert.equal(await choose(async () => ({ data: { tag_name: "v0.1.9" } })), "0.1.20");
+  assert.equal(await choose(async () => ({ data: { tag_name: "v0.1.20" } })), "0.1.21");
+  assert.equal(await choose(async () => ({ data: { tag_name: "v0.2.65535" } })), "0.3.0");
 });
 
 test("Mind Code refuses downgrades, prereleases and existing tags before writing a release", async () => {

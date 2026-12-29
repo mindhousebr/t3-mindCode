@@ -49,20 +49,39 @@ async function verifyUpdate(directory, version) {
   );
 }
 
+async function latestParts(github, repo) {
+  const latest = await github.rest.repos.getLatestRelease(repo).catch((error) => {
+    if (error.status !== 404) throw error;
+  });
+  return latest ? versionParts(latest.data.tag_name.replace(/^v/, "")) : undefined;
+}
+
+function higher(parts, prior) {
+  const index = parts.findIndex((part, i) => part !== prior[i]);
+  return index >= 0 && parts[index] > prior[index];
+}
+
+async function nextVersion(github, repo, base) {
+  const source = versionParts(base);
+  const prior = await latestParts(github, repo);
+  const parts = prior && higher(prior, source) ? prior : source;
+  for (let i = 2; i >= 0; i--) {
+    if (parts[i] < 65535) {
+      parts[i]++;
+      return parts.join(".");
+    }
+    parts[i] = 0;
+  }
+  throw new Error("No higher Windows version is available");
+}
+
 async function publishUpdate({ github, context, core, token, version }) {
   const parts = versionParts(version);
   const tag = "v" + version;
   const repo = context.repo;
-  const latest = await github.rest.repos.getLatestRelease(repo).catch((error) => {
-    if (error.status !== 404) throw error;
-  });
-  if (latest) {
-    const prior = versionParts(latest.data.tag_name.replace(/^v/, ""));
-    const index = parts.findIndex((part, i) => part !== prior[i]);
-    assert.ok(
-      index >= 0 && parts[index] > prior[index],
-      `Choose a version higher than ${latest.data.tag_name}`,
-    );
+  const prior = await latestParts(github, repo);
+  if (prior) {
+    assert.ok(higher(parts, prior), `Choose a version higher than v${prior.join(".")}`);
   }
   const existing = await github.rest.git.getRef({ ...repo, ref: "tags/" + tag }).catch((error) => {
     if (error.status !== 404) throw error;
@@ -85,4 +104,4 @@ async function publishUpdate({ github, context, core, token, version }) {
   });
 }
 
-module.exports = { updateFiles, verifyUpdate, publishUpdate };
+module.exports = { nextVersion, updateFiles, verifyUpdate, publishUpdate };
