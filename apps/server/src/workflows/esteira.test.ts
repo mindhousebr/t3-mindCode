@@ -71,6 +71,11 @@ beforeAll(async () => {
      const enviado = readFileSync(envios, "utf8") !== "";
      const pedido = process.argv.slice(2).join(" ");
      const sha = pedido.includes("prod.yml") ? "p1" : "h1";
+     const repeticoes = new URL("./repeticoes.txt", import.meta.url);
+     const repetidas = readFileSync(repeticoes, "utf8").length;
+     if (pedido.includes("rerun-failed-jobs")) { appendFileSync(repeticoes, "x"); process.exit(0); }
+     if (pedido.endsWith("/logs")) { console.log(github.log + "\\n##[error]Process completed"); process.exit(0); }
+     if (github.recuperaEm !== undefined && repetidas >= github.recuperaEm) github.publicados.push(sha);
      // "NA_TERCEIRA" é o merge que acontece com o vigia já olhando.
      if (pedido.startsWith("pr view") && github.pr.state === "NA_TERCEIRA") {
        const vistas = new URL("./vistas.txt", import.meta.url);
@@ -87,10 +92,12 @@ beforeAll(async () => {
        : pedido.includes("/runs?") ? { workflow_runs: [
              { head_sha: "h1", event: "pull_request", conclusion: "success" },
              ...(github.publicando ? [{ head_sha: sha, event: "push", conclusion: null }] : []),
-             { head_sha: sha, event: "push", conclusion: "failure", html_url: "https://github.com/me/app/actions/runs/7" },
+             { id: 7, head_sha: sha, event: "push", conclusion: "failure", html_url: "https://github.com/me/app/actions/runs/7" },
              // O filtro por situação do GitHub demora a mostrar uma publicação que acabou de terminar.
              ...(github.publicados.includes(sha) && !pedido.includes("status=") ? [{ head_sha: sha, event: "push", conclusion: "success" }] : []),
            ] }
+       : pedido.includes("/jobs?") ? { jobs: [{ id: 70, conclusion: "failure" }] }
+       : pedido.includes("actions/runs/7") ? { status: "completed", conclusion: "failure", run_attempt: repetidas + 1 }
        : pedido.endsWith("...main") ? { status: enviado ? "ahead" : "diverged" }
        : { status: "ahead" }));`,
   );
@@ -130,6 +137,7 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
     state = "MERGED",
     conflito = false,
     publicando = false,
+    falha: { readonly log: string; readonly recuperaEm?: number } = { log: "Permission denied" },
   ) =>
     NodeFS.writeFileSync(
       NodePath.join(pasta, "github.json"),
@@ -138,10 +146,14 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
         publicados,
         conflito,
         publicando,
+        ...falha,
       }),
     );
   github([], "OPEN");
   NodeFS.writeFileSync(NodePath.join(pasta, "envios.txt"), "");
+  NodeFS.writeFileSync(NodePath.join(pasta, "repeticoes.txt"), "");
+  const repeticoes = () =>
+    NodeFS.readFileSync(NodePath.join(pasta, "repeticoes.txt"), "utf8").length;
   const envios = () =>
     NodeFS.readFileSync(NodePath.join(pasta, "envios.txt"), "utf8").split("\n").filter(Boolean);
   let relogio = Date.parse("2027-01-01T00:00:00Z");
@@ -332,7 +344,7 @@ const cenario = (respostas: Array<Partial<AgentResult>>) => {
       const { projectId, tracker, host, scope, key } = linha();
       avisarMovimento({ projectId, tracker, host, scope, key, state: coluna });
     });
-  return { arrastar, quadro, github, envios, dizer, rodar, ciclo, durante };
+  return { arrastar, quadro, github, envios, repeticoes, dizer, rodar, ciclo, durante };
 };
 const rodadas = Effect.gen(function* () {
   const todas = yield* (yield* Workflows.Workflows).list();
@@ -738,6 +750,80 @@ it.effect("a publicação que falha avisa com o endereço e segue quando dá cer
         (visto) => visto.status === "completed",
       );
       assert.equal(quadro.coluna, "Em teste");
+    }),
+  );
+});
+
+it.effect("a publicação que perde a conexão roda de novo sozinha", () => {
+  const { quadro, github, repeticoes, rodar, ciclo } = cenario([{ output: pronto }]);
+  const log = "ssh: connect to host *** port 22: Connection timed out";
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const [run] = yield* acompanhamentos;
+      github([], "MERGED", false, false, { log, recuperaEm: 2 });
+      yield* ciclo;
+      yield* (yield* Workflows.Workflows).waitFor(
+        run!.runId,
+        ({ status }) => status === "completed",
+      );
+      assert.equal(quadro.coluna, "Em teste");
+      assert.equal(repeticoes(), 2);
+      assert.isFalse(quadro.comentarios.some(({ corpo }) => corpo.includes("falhou")));
+    }),
+  );
+});
+
+it.effect("para de repetir e chama uma pessoa quando a conexão não volta", () => {
+  const { quadro, github, repeticoes, rodar, ciclo } = cenario([{ output: pronto }]);
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const [run] = yield* acompanhamentos;
+      github([], "MERGED", false, false, { log: "connect ETIMEDOUT" });
+      yield* ciclo;
+      yield* comEtiqueta(run!.runId, "Falha na publicação");
+      assert.equal(repeticoes(), 3);
+      assert.equal(quadro.coluna, "Em desenvolvimento");
+      assert.lengthOf(
+        quadro.comentarios.filter(({ corpo }) => corpo.includes("não respondeu em 4 tentativas")),
+        1,
+      );
+    }),
+  );
+});
+
+it.effect("o erro de código volta ao Max Code com o log, até o limite de correções", () => {
+  const { quadro, github, repeticoes, rodar, ciclo } = cenario([
+    { output: pronto },
+    { output: pronto },
+    { output: pronto },
+  ]);
+  const log = "src/cadastro.ts(4,2): error TS2304: Cannot find name 'telefone'.";
+  return rodar(
+    Effect.gen(function* () {
+      yield* ciclo;
+      const workflows = yield* Workflows.Workflows;
+      for (const rodada of [1, 2]) {
+        const run = (yield* acompanhamentos).find(({ endedAt }) => endedAt === null);
+        github([], "MERGED", false, false, { log });
+        yield* ciclo;
+        yield* workflows.waitFor(run!.runId, ({ endedAt }) => endedAt !== null);
+        assert.equal(quadro.coluna, "A fazer");
+        github([], "OPEN");
+        yield* ciclo;
+        assert.include(quadro.turnos[rodada]!.brief, log);
+      }
+      const terceira = (yield* acompanhamentos).find(({ endedAt }) => endedAt === null);
+      github([], "MERGED", false, false, { log });
+      yield* ciclo;
+      yield* comEtiqueta(terceira!.runId, "Falha na publicação");
+      assert.equal(quadro.coluna, "Em desenvolvimento");
+      assert.equal(repeticoes(), 0);
+      assert.lengthOf(
+        quadro.comentarios.filter(({ corpo }) => corpo.includes("precisa de uma pessoa")),
+        1,
+      );
     }),
   );
 });

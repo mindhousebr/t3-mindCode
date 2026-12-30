@@ -1,9 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- um arquivo de workflow não recebe o ChildProcess do Effect.
 import * as NodeChildProcess from "node:child_process";
 
-import type { Projeto, Publicacao } from "./regras.ts";
+import { diagnostico, type Diagnostico, type Projeto, type Publicacao } from "./regras.ts";
 
-const gh = (comando: ReadonlyArray<string>, args: ReadonlyArray<string>): Promise<any> =>
+const ghTexto = (comando: ReadonlyArray<string>, args: ReadonlyArray<string>): Promise<string> =>
   new Promise((resolve, reject) => {
     const [programa, ...fixos] = comando;
     NodeChildProcess.execFile(
@@ -15,16 +15,21 @@ const gh = (comando: ReadonlyArray<string>, args: ReadonlyArray<string>): Promis
           return reject(
             new Error(`O GitHub não respondeu: ${detalhe.trim().slice(0, 300) || erro.message}`),
           );
-        // Um merge sem nada a levar responde vazio.
-        if (saida.trim() === "") return resolve(null);
-        try {
-          resolve(JSON.parse(saida));
-        } catch {
-          reject(new Error("O GitHub devolveu uma resposta que não é JSON."));
-        }
+        resolve(saida);
       },
     );
   });
+
+const gh = async (comando: ReadonlyArray<string>, args: ReadonlyArray<string>): Promise<any> => {
+  const saida = await ghTexto(comando, args);
+  // Um merge sem nada a levar responde vazio.
+  if (saida.trim() === "") return null;
+  try {
+    return JSON.parse(saida);
+  } catch {
+    throw new Error("O GitHub devolveu uma resposta que não é JSON.");
+  }
+};
 
 export interface SituacaoDoPr {
   readonly estado: "aberto" | "integrado" | "fechado";
@@ -80,6 +85,8 @@ export interface Andamento {
   /** `sem-execucao` quando nenhuma publicação do ambiente traz o commit ainda. */
   readonly estado: "publicada" | "publicando" | "falhou" | "sem-execucao";
   readonly url: string | null;
+  /** O número da execução que falhou, para ler o erro e rodar de novo. */
+  readonly execucao?: number;
 }
 
 /** Em que pé está a publicação do commit no ambiente, com uma leitura só das execuções. */
@@ -95,6 +102,7 @@ export const andamentoDaPublicacao = async (
     `repos/${projeto.repo}/actions/workflows/${encodeURIComponent(publicacao.workflow)}/runs?${busca}`,
   ]);
   const publicacoes: ReadonlyArray<{
+    id?: number;
     head_sha: string;
     conclusion: string | null;
     html_url?: string;
@@ -112,7 +120,44 @@ export const andamentoDaPublicacao = async (
   return {
     estado: ultima.conclusion === null ? "publicando" : "falhou",
     url: ultima.html_url ?? null,
+    ...(ultima.id === undefined ? {} : { execucao: ultima.id }),
   };
+};
+
+/** Por que a execução falhou, pelo fim do log do primeiro trabalho que deu errado. */
+export const diagnosticar = async (
+  comando: ReadonlyArray<string>,
+  projeto: Pick<Projeto, "repo">,
+  execucao: number,
+): Promise<Diagnostico & { readonly tentativa: number }> => {
+  const base = `repos/${projeto.repo}/actions`;
+  const run = await gh(comando, ["api", `${base}/runs/${execucao}`]);
+  const tentativa = run.run_attempt ?? 1;
+  if (run.status !== "completed") return { causa: "rodando", trecho: "", tentativa };
+  if (run.conclusion !== "failure") return { causa: "desconhecida", trecho: "", tentativa };
+  const { jobs } = await gh(comando, ["api", `${base}/runs/${execucao}/jobs?filter=latest`]);
+  const falho = (jobs ?? []).find((job: { conclusion: string }) => job.conclusion === "failure");
+  if (falho === undefined) return { causa: "desconhecida", trecho: "", tentativa };
+  const log = await ghTexto(comando, ["api", `${base}/jobs/${falho.id}/logs`]);
+  return { ...diagnostico(log), tentativa };
+};
+
+/** Repete só o que falhou, no mesmo commit. Outro cartão pode ter pedido antes. */
+export const rodarDeNovo = async (
+  comando: ReadonlyArray<string>,
+  projeto: Pick<Projeto, "repo">,
+  execucao: number,
+): Promise<void> => {
+  try {
+    await ghTexto(comando, [
+      "api",
+      "-X",
+      "POST",
+      `repos/${projeto.repo}/actions/runs/${execucao}/rerun-failed-jobs`,
+    ]);
+  } catch (erro) {
+    if (!String(erro).includes("already running")) throw erro;
+  }
 };
 
 /**

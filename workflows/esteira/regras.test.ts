@@ -6,6 +6,7 @@ import {
   assinatura,
   chaveDaRodada,
   comProjetosDoApp,
+  diagnostico,
   doQuadro,
   elegivel,
   lerConfig,
@@ -306,4 +307,21 @@ it("lerConfig recusa configuração que tiraria uma garantia", () => {
     /mesma publicação/,
   );
   NodeAssert.throws(() => lerConfig({ ...base, projetos: [projeto, projeto] }), /repetido/);
+});
+
+it("separa queda de conexão, problema do servidor e erro de código", () => {
+  const causa = (...linhas: Array<string>) =>
+    diagnostico(
+      [...linhas, "##[error]Process completed with exit code 1.", "Connection reset by peer"]
+        .map((linha) => `2026-12-29T20:42:47.1129926Z ${linha}`)
+        .join("\n"),
+    ).causa;
+  NodeAssert.equal(causa("ssh: connect to host *** port 22: Connection timed out"), "conexao");
+  NodeAssert.equal(causa("npm error ECONNRESET"), "conexao");
+  NodeAssert.equal(causa("root@host: Permission denied (publickey)."), "servidor");
+  NodeAssert.equal(causa("tar: write error: No space left on device"), "servidor");
+  NodeAssert.equal(causa("src/a.ts(1,2): error TS2304: Cannot find name 'x'."), "codigo");
+  // Um teste que fala de conexão no meio do log não faz o erro dele ser de conexão.
+  NodeAssert.equal(causa("Connection refused", "a", "b", "c", "1 test failed"), "codigo");
+  NodeAssert.equal(diagnostico("sem erro marcado").causa, "desconhecida");
 });

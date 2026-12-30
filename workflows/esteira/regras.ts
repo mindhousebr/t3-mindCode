@@ -340,6 +340,42 @@ export const motivoDaDevolucao = (
     .join("\n\n");
 };
 
+export interface Diagnostico {
+  /** `rodando` quando alguém já mandou publicar de novo. */
+  readonly causa: "conexao" | "servidor" | "codigo" | "desconhecida" | "rodando";
+  readonly trecho: string;
+}
+
+const CONEXAO =
+  /connection (timed out|reset|refused|closed)|operation timed out|network is unreachable|no route to host|broken pipe|could not resolve host|temporary failure in name resolution|tls handshake timeout|kex_exchange_identification|\b(ETIMEDOUT|ECONNRESET|EAI_AGAIN|ENOTFOUND)\b|(50[234]) (bad gateway|service unavailable|gateway time-?out)/i;
+const SERVIDOR =
+  /permission denied|host key verification failed|no space left on device|authentication failed|\b(401|403)\b.*(unauthorized|forbidden)/i;
+
+/** O que vem antes do primeiro erro do log diz a causa; depois dele só há limpeza. */
+export const diagnostico = (log: string): Diagnostico => {
+  const linhas = log.split("\n").map((linha) =>
+    linha
+      .replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z /, "")
+      .replace(/\u001b\[[\d;]*m/g, "")
+      .trimEnd(),
+  );
+  const erro = linhas.findIndex((linha) => linha.startsWith("##[error]"));
+  if (erro === -1) return { causa: "desconhecida", trecho: "" };
+  const ate = linhas.slice(0, erro + 1).filter((linha) => linha !== "");
+  const trecho = ate.slice(-40).join("\n").slice(-4000);
+  // Um teste que falha pode citar conexão lá atrás: só o fim do passo conta.
+  const fim = ate.slice(-4).join("\n");
+  return {
+    causa: CONEXAO.test(fim) ? "conexao" : SERVIDOR.test(fim) ? "servidor" : "codigo",
+    trecho,
+  };
+};
+
+/** Quantas vezes uma publicação roda ao todo, contando a primeira. */
+export const TENTATIVAS_DE_PUBLICAR = 4;
+/** Quantas rodadas seguidas o Max Code abre sozinho para corrigir uma publicação. */
+export const CORRECOES_SEGUIDAS = 2;
+
 export interface Situacao {
   readonly coluna: string;
   readonly pr: "aberto" | "integrado" | "fechado";
